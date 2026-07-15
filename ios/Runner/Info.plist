@@ -66,5 +66,28 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<!-- Face ID: local_auth (mở khóa sinh trắc học). BẮT BUỘC, thiếu → app crash khi gọi Face ID. -->
+	<key>NSFaceIDUsageDescription</key>
+	<string>Dùng Face ID để mở khóa nhanh và bảo vệ tài khoản của bạn.</string>
+	<!-- url_launcher: canLaunchUrl cần khai báo scheme hệ thống (tel). Zalo OA mở bằng https nên không cần. -->
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>tel</string>
+	</array>
+	<!-- App Transport Security: mặc định iOS CHẶN HTTP. Prod (app.liberico.vn) là HTTPS nên không đụng.
+	     Chỉ MỞ HTTP cho host LAB để build bản test iOS nối backend http (tương đương cleartext của Android). -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>lab.liberico.com.vn</key>
+			<dict>
+				<key>NSIncludesSubdomains</key>
+				<true/>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+		</dict>
+	</dict>
 </dict>
 </plist>
