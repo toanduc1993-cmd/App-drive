@@ -1,0 +1,57 @@
+name: btnet_member
+description: "BTNET Member — App đặt hàng B2B cho thành viên kênh phân phối."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.9.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  cupertino_icons: ^1.0.8
+
+  # State management (Q7) — store dùng chung cho khu vực đang chọn / giỏ / phiên.
+  flutter_riverpod: ^2.5.1
+
+  # HTTP + lưu trữ
+  http: ^1.2.0
+  shared_preferences: ^2.2.0
+  flutter_secure_storage: ^10.3.1
+
+  # Auth
+  local_auth: ^3.0.1
+  device_info_plus: ^11.0.0
+
+  # Ảnh sản phẩm (BRD §4.3)
+  cached_network_image: ^3.3.1
+  photo_view: ^0.15.0
+
+  intl: ^0.20.2
+
+  # Gọi hotline / mở Zalo OA (BRD §4.12)
+  url_launcher: ^6.3.0
+
+  # UI theo prototype: Manrope (body) + Sora (tiêu đề/giá)
+  google_fonts: ^6.2.1
+
+  # Push notification (FCM) — HOÃN tới khi có Firebase project (ADR §3.7):
+  # firebase_core, firebase_messaging thêm ở slice sau khi có service account.
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  flutter_launcher_icons: ^0.14.1
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/icon/logo.png"
+  remove_alpha_ios: true
+  adaptive_icon_background: "#1259A6"
+  adaptive_icon_foreground: "assets/icon/logo_fg.png"
+
+flutter:
+  uses-material-design: true
