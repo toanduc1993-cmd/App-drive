@@ -18,3 +18,25 @@ CartLine buildCartLine(Product p, {ProductUnit? unit, int quantity = 1}) {
     quantity: quantity,
   );
 }
+
+/// Áp giá từ kết quả `preview` của server (giá ĐÃ CHỌN BẬC theo số lượng) lên [lines].
+/// Server là nguồn đúng — app tự tính bậc sẽ lệch lúc tạo đơn (đơn bị chặn).
+/// Dùng chung cho giỏ (theo khu vực) và luồng "Mua ngay" (dòng rời, chưa vào giỏ).
+/// [previewLines] = mảng `lines` trong response preview. → true nếu có dòng đổi giá.
+bool applyPreviewPricesTo(List<CartLine> lines, List<dynamic> previewLines) {
+  var changed = false;
+  for (final raw in previewLines) {
+    if (raw is! Map) continue;
+    final m = raw.cast<String, dynamic>();
+    final product = (m['product'] as num?)?.toInt();
+    final unit = (m['unit'] as num?)?.toInt();
+    final price = m['price'] as num?;
+    if (product == null || unit == null || price == null) continue;
+    final idx = lines.indexWhere((l) => l.product == product && l.unit == unit);
+    if (idx >= 0 && lines[idx].price != price) {
+      lines[idx].price = price;
+      changed = true;
+    }
+  }
+  return changed;
+}

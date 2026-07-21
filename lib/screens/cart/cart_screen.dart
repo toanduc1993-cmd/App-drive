@@ -22,6 +22,46 @@ class _CartScreenState extends ConsumerState<CartScreen> {
   Map<String, dynamic>? _preview;
   bool _previewing = false;
 
+  /// Dòng BỊ BỎ chọn (key `product|unit`). Lưu chiều "bỏ chọn" để SP mới thêm vào giỏ
+  /// mặc định được chọn — người dùng thường đặt cả giỏ, bỏ chọn là thao tác ngoại lệ.
+  final Set<String> _unselected = {};
+
+  @override
+  void initState() {
+    super.initState();
+    // Giỏ có thể được dựng SAU khi yêu cầu tick được đặt (lần đầu mở tab) → đọc luôn ở đây;
+    // các lần sau đã dựng rồi thì ref.listen trong build bắt.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _consumeFocus());
+  }
+
+  /// Áp yêu cầu "chỉ tick đúng các dòng này" từ [cartFocusProvider] (Đặt lại đơn).
+  void _consumeFocus() {
+    if (!mounted) return;
+    final focus = ref.read(cartFocusProvider);
+    if (focus == null) return;
+    final regionId = ref.read(regionProvider).current?.id;
+    if (regionId == null) return;
+    final lines = ref.read(cartProvider.notifier).linesFor(regionId);
+    setState(() {
+      _unselected
+        ..clear()
+        ..addAll(lines.map(_keyOf).where((k) => !focus.contains(k)));
+    });
+    ref.read(cartFocusProvider.notifier).state = null; // yêu cầu dùng 1 lần
+    _runPreview(_selectedOf(lines));
+  }
+
+  String _keyOf(CartLine l) => '${l.product}|${l.unit}';
+  bool _isSelected(CartLine l) => !_unselected.contains(_keyOf(l));
+  List<CartLine> _selectedOf(List<CartLine> lines) => lines.where(_isSelected).toList();
+
+  void _toggle(CartLine l, bool selected) {
+    setState(() => selected ? _unselected.remove(_keyOf(l)) : _unselected.add(_keyOf(l)));
+    final regionId = ref.read(regionProvider).current?.id;
+    if (regionId == null) return;
+    _runPreview(_selectedOf(ref.read(cartProvider.notifier).linesFor(regionId)));
+  }
+
   Future<void> _runPreview(List<CartLine> lines) async {
     if (lines.isEmpty) {
       setState(() => _preview = null);
@@ -45,16 +85,23 @@ class _CartScreenState extends ConsumerState<CartScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Đặt lại đơn từ màn khác → tick lại đúng SP của đơn đó.
+    ref.listen(cartFocusProvider, (_, next) {
+      if (next != null) _consumeFocus();
+    });
     final region = ref.watch(regionProvider).current;
     ref.watch(cartProvider);
     final lines = region == null ? <CartLine>[] : ref.read(cartProvider.notifier).linesFor(region.id);
-    final subtotal = region == null ? 0 : ref.read(cartProvider.notifier).totalFor(region.id);
+    // Chỉ tính tiền trên SP ĐANG CHỌN — đơn sẽ tạo đúng bằng những dòng này.
+    final selected = _selectedOf(lines);
+    final subtotal = selected.fold<num>(0, (p, l) => p + l.lineTotal);
 
     return Scaffold(
       backgroundColor: const Color(0xFFF4F6F9),
       body: Column(
         children: [
-          _header(context, region?.name, lines.isNotEmpty ? () => ref.read(cartProvider.notifier).clear(region!.id) : null),
+          _header(context, region?.name, lines.isNotEmpty ? () => _clearAll(region!.id) : null),
+          if (lines.isNotEmpty) _selectAllBar(lines, selected.length),
           Expanded(
             child: lines.isEmpty
                 ? _empty()
@@ -63,7 +110,62 @@ class _CartScreenState extends ConsumerState<CartScreen> {
                     children: [for (final l in lines) Padding(padding: const EdgeInsets.only(bottom: 12), child: _lineCard(region!.id, l))],
                   ),
           ),
-          if (lines.isNotEmpty) _summaryBar(context, region!.id, lines, subtotal),
+          if (lines.isNotEmpty) _summaryBar(context, region!.id, selected, subtotal),
+        ],
+      ),
+    );
+  }
+
+  /// Đặt các dòng ĐANG CHỌN. Đặt xong checkout đã xóa đúng những dòng đó khỏi giỏ →
+  /// tính lại tạm tính cho phần còn lại (giá bậc thang có thể đổi khi giỏ đổi).
+  Future<void> _checkout(int regionId, List<CartLine> selected) async {
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => CheckoutScreen(lines: selected, fromCart: true)),
+    );
+    if (!mounted) return;
+    final remaining = ref.read(cartProvider.notifier).linesFor(regionId);
+    _unselected.removeWhere((k) => !remaining.any((l) => _keyOf(l) == k));
+    await _runPreview(_selectedOf(remaining));
+  }
+
+  void _clearAll(int regionId) {
+    ref.read(cartProvider.notifier).clear(regionId);
+    setState(() {
+      _unselected.clear();
+      _preview = null;
+    });
+  }
+
+  /// Chọn/bỏ tất cả + số SP đang chọn.
+  Widget _selectAllBar(List<CartLine> lines, int selectedCount) {
+    final allSelected = selectedCount == lines.length;
+    return Container(
+      color: Colors.white,
+      padding: const EdgeInsets.fromLTRB(8, 0, 16, 6),
+      child: Row(
+        children: [
+          Checkbox(
+            value: allSelected,
+            tristate: selectedCount > 0 && !allSelected,
+            activeColor: AppColors.brand,
+            onChanged: (_) {
+              setState(() {
+                if (allSelected) {
+                  _unselected.addAll(lines.map(_keyOf)); // đang chọn hết → bỏ hết
+                } else {
+                  _unselected.clear();
+                }
+              });
+              _runPreview(_selectedOf(lines));
+            },
+          ),
+          Text('Chọn tất cả', style: AppTheme.manrope(size: 14, weight: FontWeight.w600)),
+          const Spacer(),
+          Flexible(
+            child: Text('Đang chọn $selectedCount/${lines.length} sản phẩm',
+                maxLines: 1, overflow: TextOverflow.ellipsis, softWrap: false,
+                style: AppTheme.manrope(size: 13, color: AppColors.muted)),
+          ),
         ],
       ),
     );
@@ -138,6 +240,14 @@ class _CartScreenState extends ConsumerState<CartScreen> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Checkbox(
+            value: _isSelected(l),
+            activeColor: AppColors.brand,
+            visualDensity: VisualDensity.compact,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            onChanged: (v) => _toggle(l, v ?? false),
+          ),
+          const SizedBox(width: 4),
           ProductThumb(url: l.image, fallbackText: l.code, size: 70),
           const SizedBox(width: 12),
           Expanded(
@@ -151,7 +261,8 @@ class _CartScreenState extends ConsumerState<CartScreen> {
                     GestureDetector(
                       onTap: () async {
                         cart.removeLine(regionId, l.product, l.unit);
-                        await _runPreview(cart.linesFor(regionId));
+                        _unselected.remove(_keyOf(l)); // dọn key, tránh dính khi thêm lại SP này
+                        await _runPreview(_selectedOf(cart.linesFor(regionId)));
                       },
                       child: const Icon(Icons.close, size: 20, color: Color(0xFFB8C2CF)),
                     ),
@@ -167,14 +278,24 @@ class _CartScreenState extends ConsumerState<CartScreen> {
                       qty: l.quantity,
                       onDec: () async {
                         cart.setQuantity(regionId, l.product, l.unit, l.quantity - 1);
-                        await _runPreview(cart.linesFor(regionId));
+                        await _runPreview(_selectedOf(cart.linesFor(regionId)));
                       },
                       onInc: () async {
                         cart.setQuantity(regionId, l.product, l.unit, l.quantity + 1);
-                        await _runPreview(cart.linesFor(regionId));
+                        await _runPreview(_selectedOf(cart.linesFor(regionId)));
                       },
                     ),
-                    Text(formatVnd(l.lineTotal), style: AppTheme.sora(size: 18, weight: FontWeight.w800)),
+                    // Thành tiền co lại thay vì tràn: hàng này = stepper (110px cố định) +
+                    // số tiền, mà số tiền dài tùy giá trị ("500.000.000 đ"). Máy hẹp / thêm
+                    // checkbox chọn dòng là tràn ngay. FittedBox thu nhỏ chữ, KHÔNG cắt số —
+                    // cắt mất chữ số tiền còn tệ hơn tràn.
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Text(formatVnd(l.lineTotal), style: AppTheme.sora(size: 18, weight: FontWeight.w800)),
+                      ),
+                    ),
                   ],
                 ),
               ],
@@ -185,8 +306,11 @@ class _CartScreenState extends ConsumerState<CartScreen> {
     );
   }
 
-  Widget _summaryBar(BuildContext context, int regionId, List<CartLine> lines, num subtotal) {
-    final total = (_preview?['total_receivable'] as num?) ?? (_preview?['total_cost'] as num?) ?? subtotal;
+  /// [selected] = các dòng ĐANG CHỌN — tiền và đơn đều tính đúng trên tập này.
+  Widget _summaryBar(BuildContext context, int regionId, List<CartLine> selected, num subtotal) {
+    final total = selected.isEmpty
+        ? 0
+        : (_preview?['total_receivable'] as num?) ?? (_preview?['total_cost'] as num?) ?? subtotal;
     final discount = (_preview?['discount'] as num?) ?? 0;
     return Container(
       decoration: const BoxDecoration(
@@ -213,8 +337,9 @@ class _CartScreenState extends ConsumerState<CartScreen> {
               ),
               const SizedBox(height: 12),
               FilledButton(
-                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CheckoutScreen())),
-                child: const Text('Tiến hành đặt hàng'),
+                // Không chọn SP nào → không có gì để đặt.
+                onPressed: selected.isEmpty ? null : () => _checkout(regionId, selected),
+                child: Text(selected.isEmpty ? 'Chọn sản phẩm để đặt' : 'Tiến hành đặt hàng (${selected.length})'),
               ),
             ],
           ),

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/cart_line.dart';
+import '../utils/cart_helpers.dart';
 
 /// Giỏ hàng TÁCH THEO KHU VỰC (BRD §4.4) — `Map<regionId, lines>`. Giữ ở client,
 /// lưu vào shared_preferences để không mất giữa các phiên.
@@ -79,6 +80,21 @@ class CartController extends StateNotifier<Map<int, List<CartLine>>> {
     _setRegionLines(regionId, lines);
   }
 
+  /// Đặt dòng với SỐ LƯỢNG CHỈ ĐỊNH — đã có thì GHI ĐÈ, không cộng dồn.
+  /// Dùng cho "Đặt lại đơn": giỏ phải khớp đúng đơn cũ. Giỏ đang có 10 chai mà đơn cũ
+  /// 2 chai thì kết quả phải là 2, không phải 12.
+  void setLine(int regionId, CartLine line) {
+    if (line.unit <= 0) return;
+    final lines = [...linesFor(regionId)];
+    final idx = lines.indexWhere((l) => l.product == line.product && l.unit == line.unit);
+    if (idx >= 0) {
+      lines[idx] = line;
+    } else {
+      lines.add(line);
+    }
+    _setRegionLines(regionId, lines);
+  }
+
   void setQuantity(int regionId, int product, int unit, int quantity) {
     final lines = [...linesFor(regionId)];
     final idx = lines.indexWhere((l) => l.product == product && l.unit == unit);
@@ -97,21 +113,17 @@ class CartController extends StateNotifier<Map<int, List<CartLine>>> {
   void applyPreviewPrices(int regionId, List<dynamic> previewLines) {
     if (previewLines.isEmpty) return;
     final lines = [...linesFor(regionId)];
-    var changed = false;
-    for (final raw in previewLines) {
-      if (raw is! Map) continue;
-      final m = raw.cast<String, dynamic>();
-      final product = (m['product'] as num?)?.toInt();
-      final unit = (m['unit'] as num?)?.toInt();
-      final price = m['price'] as num?;
-      if (product == null || unit == null || price == null) continue;
-      final idx = lines.indexWhere((l) => l.product == product && l.unit == unit);
-      if (idx >= 0 && lines[idx].price != price) {
-        lines[idx].price = price;
-        changed = true;
-      }
-    }
-    if (changed) _setRegionLines(regionId, lines);
+    if (applyPreviewPricesTo(lines, previewLines)) _setRegionLines(regionId, lines);
+  }
+
+  /// Xóa đúng các dòng vừa đặt (đặt một phần giỏ) — phần còn lại giữ nguyên.
+  /// Khớp theo (product, unit) chứ không theo tham chiếu: dòng có thể đã được
+  /// applyPreviewPrices thay giá giữa chừng.
+  void removeLines(int regionId, List<CartLine> removed) {
+    if (removed.isEmpty) return;
+    final keys = removed.map((l) => '${l.product}|${l.unit}').toSet();
+    final lines = [...linesFor(regionId)]..removeWhere((l) => keys.contains('${l.product}|${l.unit}'));
+    _setRegionLines(regionId, lines);
   }
 
   void removeLine(int regionId, int product, int unit) {

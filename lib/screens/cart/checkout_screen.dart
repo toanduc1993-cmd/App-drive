@@ -8,13 +8,22 @@ import '../../providers/cart_provider.dart';
 import '../../providers/providers.dart';
 import '../../providers/region_provider.dart';
 import '../../theme/app_theme.dart';
+import '../../utils/cart_helpers.dart';
 import '../../utils/format.dart';
 import '../../widgets/ui_kit.dart';
 import '../account/address_list_screen.dart';
 
 /// ORD-06 — Xác nhận đơn: địa chỉ giao, ngày giao mong muốn, ghi chú → gửi đơn.
+///
+/// Đặt ĐÚNG [lines] được truyền vào — màn này không tự quyết đặt gì:
+///  · [fromCart] = true  → dòng ĐANG CHỌN trong giỏ; đặt xong CHỈ xóa các dòng đó,
+///    phần còn lại của giỏ giữ nguyên (chọn vài SP để đặt, không phải cả giỏ).
+///  · [fromCart] = false → "Mua ngay" từ trang chi tiết SP; dòng chưa vào giỏ nên
+///    không đụng tới giỏ.
 class CheckoutScreen extends ConsumerStatefulWidget {
-  const CheckoutScreen({super.key});
+  const CheckoutScreen({super.key, required this.lines, this.fromCart = false});
+  final List<CartLine> lines;
+  final bool fromCart;
 
   @override
   ConsumerState<CheckoutScreen> createState() => _CheckoutScreenState();
@@ -63,13 +72,16 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
   Future<void> _runPreview() async {
     final region = ref.read(regionProvider).current;
-    if (region == null) return;
-    final lines = ref.read(cartProvider.notifier).linesFor(region.id);
-    if (lines.isEmpty) return;
+    if (region == null || widget.lines.isEmpty) return;
     try {
-      final data = await ref.read(memberApiProvider).preview(lines.map((l) => l.toApiLine()).toList());
+      final data = await ref.read(memberApiProvider).preview(widget.lines.map((l) => l.toApiLine()).toList());
       // Đồng bộ giá đã chọn bậc từ server để dòng SP + tổng tiền khớp đơn sẽ tạo.
-      ref.read(cartProvider.notifier).applyPreviewPrices(region.id, (data['lines'] as List?) ?? const []);
+      final previewLines = (data['lines'] as List?) ?? const [];
+      if (widget.fromCart) {
+        ref.read(cartProvider.notifier).applyPreviewPrices(region.id, previewLines); // ghi lại giỏ
+      } else {
+        applyPreviewPricesTo(widget.lines, previewLines); // dòng rời — không ghi vào giỏ
+      }
       if (mounted) setState(() => _preview = data);
     } catch (_) {}
   }
@@ -94,12 +106,15 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             expectedDelivery: _deliveryDate?.toIso8601String(),
             address: _address?.addressId,
           );
-      ref.read(cartProvider.notifier).clear(regionId);
+      // Chỉ xóa ĐÚNG các dòng vừa đặt — SP không chọn vẫn nằm lại trong giỏ.
+      // "Mua ngay" (fromCart=false): dòng chưa từng vào giỏ → không đụng giỏ.
+      if (widget.fromCart) ref.read(cartProvider.notifier).removeLines(regionId, lines);
       ref.read(ordersRefreshProvider.notifier).state++;
       if (!mounted) return;
       Navigator.of(context).pop(true); // báo cart đóng
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Đã gửi đơn hàng #${res['id'] ?? ''}'), backgroundColor: AppColors.green),
+        // Mã đơn (BE sinh theo sequence) — không hiện id kỹ thuật cho người dùng.
+        SnackBar(content: Text('Đã gửi đơn hàng ${res['code'] ?? ''}'.trim()), backgroundColor: AppColors.green),
       );
     } catch (e) {
       if (!mounted) return;
@@ -112,8 +127,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   @override
   Widget build(BuildContext context) {
     final region = ref.watch(regionProvider).current;
-    final lines = region == null ? <CartLine>[] : ref.read(cartProvider.notifier).linesFor(region.id);
-    final subtotal = region == null ? 0 : ref.read(cartProvider.notifier).totalFor(region.id);
+    final lines = widget.lines;
+    final subtotal = lines.fold<num>(0, (p, l) => p + l.lineTotal);
     final total = (_preview?['total_receivable'] as num?) ?? (_preview?['total_cost'] as num?) ?? subtotal;
 
     return Scaffold(

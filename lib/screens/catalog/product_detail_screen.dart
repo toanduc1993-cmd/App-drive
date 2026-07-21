@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../models/cart_line.dart';
 import '../../models/product.dart';
 import '../../providers/cart_provider.dart';
 import '../../providers/providers.dart';
@@ -9,6 +10,7 @@ import '../../utils/cart_helpers.dart';
 import '../../utils/format.dart';
 import '../../widgets/error_view.dart';
 import '../../widgets/product_gallery.dart';
+import '../cart/checkout_screen.dart';
 
 /// PDP-01..04 — Chi tiết SP: ảnh, thông số, bậc giá, tồn, thêm vào giỏ.
 class ProductDetailScreen extends ConsumerStatefulWidget {
@@ -23,6 +25,7 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
   late Future<Product> _future;
   ProductUnit? _unit;
   int _qty = 1;
+  bool _buying = false; // chặn bấm "Mua ngay" 2 lần khi màn xác nhận đang mở
 
   @override
   void initState() {
@@ -170,10 +173,26 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
                 ],
               ),
               const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: () => _addToCart(p),
-                icon: const Icon(Icons.add_shopping_cart),
-                label: const Text('Thêm vào giỏ'),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => _addToCart(p),
+                      icon: const Icon(Icons.add_shopping_cart),
+                      label: const Text('Thêm vào giỏ'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: _buying ? null : () => _buyNow(p),
+                      icon: _buying
+                          ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          : const Icon(Icons.bolt),
+                      label: const Text('Mua ngay'),
+                    ),
+                  ),
+                ],
               ),
             ],
           );
@@ -202,20 +221,46 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
     );
   }
 
-  void _addToCart(Product p) {
-    final region = ref.read(regionProvider).current;
-    if (region == null) return;
+  /// Dòng giỏ từ SP đang xem (đơn vị + số lượng đã chọn). Null = chưa cấu hình ĐVT
+  /// → báo người dùng, không cho đặt (preview/tạo đơn sẽ bị BE chặn "sai đơn vị tính").
+  CartLine? _lineForSelection(Product p) {
     final line = buildCartLine(p, unit: _unit, quantity: _qty);
     if (line.unit <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Sản phẩm chưa cấu hình đơn vị tính')),
       );
-      return;
+      return null;
     }
+    return line;
+  }
+
+  void _addToCart(Product p) {
+    final region = ref.read(regionProvider).current;
+    if (region == null) return;
+    final line = _lineForSelection(p);
+    if (line == null) return;
     ref.read(cartProvider.notifier).addLine(region.id, line);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('Đã thêm $_qty ${p.name}')),
     );
     Navigator.of(context).pop();
+  }
+
+  /// Mua nhanh: bỏ qua giỏ, sang thẳng màn xác nhận đơn với ĐÚNG SP đang xem.
+  /// Giỏ hiện có giữ nguyên — đơn này chỉ gồm dòng vừa chọn.
+  Future<void> _buyNow(Product p) async {
+    final region = ref.read(regionProvider).current;
+    if (region == null) return;
+    final line = _lineForSelection(p);
+    if (line == null) return;
+    setState(() => _buying = true);
+    try {
+      final ordered = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(builder: (_) => CheckoutScreen(lines: [line])),
+      );
+      if (ordered == true && mounted) Navigator.of(context).pop(); // đặt xong → đóng trang SP
+    } finally {
+      if (mounted) setState(() => _buying = false);
+    }
   }
 }

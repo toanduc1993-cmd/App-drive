@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers/cart_provider.dart';
+import '../../providers/providers.dart';
 import '../../providers/region_provider.dart';
 import '../../theme/app_theme.dart';
 import '../account/account_screen.dart';
@@ -19,16 +20,18 @@ class HomeShell extends ConsumerStatefulWidget {
 }
 
 class _HomeShellState extends ConsumerState<HomeShell> {
-  int _index = 0;
   final Set<int> _visited = {0};
 
-  void _go(int i) => setState(() {
-        _index = i;
-        _visited.add(i);
-      });
+  void _go(int i) {
+    setState(() => _visited.add(i));
+    ref.read(homeTabProvider.notifier).state = i;
+  }
 
   @override
   Widget build(BuildContext context) {
+    // Tab giữ ở provider để màn push bên trên (chi tiết đơn → đặt lại) chuyển tab được.
+    final index = ref.watch(homeTabProvider);
+    _visited.add(index);
     final region = ref.watch(regionProvider).current;
     ref.watch(cartProvider); // cập nhật badge khi giỏ đổi
     final cartCount = region == null ? 0 : ref.read(cartProvider.notifier).countFor(region.id);
@@ -43,11 +46,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
     return Scaffold(
       body: IndexedStack(
-        index: _index,
+        index: index,
         children: List.generate(tabs.length, (i) => _visited.contains(i) ? tabs[i] : const SizedBox.shrink()),
       ),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
+        selectedIndex: index,
         onDestinationSelected: _go,
         destinations: [
           const NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home_rounded), label: 'Trang chủ'),

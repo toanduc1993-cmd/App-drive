@@ -12,8 +12,11 @@ import '../../widgets/ui_kit.dart';
 
 /// TRK-02 — Chi tiết đơn: trạng thái + các dòng hàng + đặt lại đơn (ORD-03).
 class OrderDetailScreen extends ConsumerStatefulWidget {
-  const OrderDetailScreen({super.key, required this.orderId});
+  const OrderDetailScreen({super.key, required this.orderId, this.orderCode});
   final int orderId;
+
+  /// Mã đơn đã biết từ màn danh sách — hiện ngay trên tiêu đề, không phải chờ tải xong.
+  final String? orderCode;
 
   @override
   ConsumerState<OrderDetailScreen> createState() => _OrderDetailScreenState();
@@ -23,10 +26,23 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
   late Future<Map<String, dynamic>> _future;
   bool _reordering = false;
 
+  /// Mã đơn lấy được sau khi tải chi tiết (nguồn đúng nhất).
+  String? _loadedCode;
+
+  /// Nhãn đơn cho tiêu đề/thông báo: ưu tiên mã đơn; chưa có mã thì mới dùng id kỹ thuật.
+  String get _orderLabel {
+    final code = _loadedCode ?? widget.orderCode;
+    return (code != null && code.isNotEmpty) ? code : 'Đơn #${widget.orderId}';
+  }
+
   @override
   void initState() {
     super.initState();
-    _future = ref.read(memberApiProvider).readOrder(widget.orderId);
+    _future = ref.read(memberApiProvider).readOrder(widget.orderId).then((o) {
+      final code = (o['code'] ?? '').toString();
+      if (code.isNotEmpty && mounted) setState(() => _loadedCode = code);
+      return o;
+    });
   }
 
   Future<void> _reorder() async {
@@ -39,14 +55,19 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
     try {
       final raw = await ref.read(memberApiProvider).reorder(widget.orderId);
       final cart = ref.read(cartProvider.notifier);
-      var added = 0;
+      // Key các dòng của đơn cũ → giỏ chỉ tick đúng chúng, SP khác đang có trong giỏ
+      // vẫn nằm đó nhưng KHÔNG bị đặt kèm.
+      final keys = <String>{};
       for (final l in raw) {
         final unit = (l['unit'] as num?)?.toInt() ?? 0;
         if (unit <= 0) continue;
-        cart.addLine(
+        final product = (l['product'] as num).toInt();
+        // setLine (GHI ĐÈ) chứ không addLine (cộng dồn): đặt lại đơn 2 chai mà giỏ đang
+        // có 10 chai thì phải ra 2 chai — đúng đơn cũ, không phải 12.
+        cart.setLine(
           region.id,
           CartLine(
-            product: (l['product'] as num).toInt(),
+            product: product,
             code: (l['code'] ?? '').toString(),
             name: (l['name'] ?? '').toString(),
             price: (l['price'] as num?) ?? 0,
@@ -55,10 +76,23 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
             quantity: (l['quantity'] as num?)?.toInt() ?? 1,
           ),
         );
-        added++;
+        keys.add('$product|$unit');
       }
+      final added = keys.length;
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      // Messenger phải lấy TRƯỚC khi pop — sau pop context này đã rời cây widget.
+      final messenger = ScaffoldMessenger.of(context);
+      if (added == 0) {
+        messenger.showSnackBar(const SnackBar(
+          content: Text('Đơn này không còn sản phẩm nào đặt lại được'), backgroundColor: AppColors.red));
+        return;
+      }
+      // Đặt lại đơn = nạp giỏ → đưa thẳng người dùng sang giỏ hàng, không bắt tự bấm tab.
+      // Chỉ tick SP của đơn này để bấm đặt là ra đúng đơn cũ.
+      ref.read(cartFocusProvider.notifier).state = keys;
+      ref.read(homeTabProvider.notifier).state = HomeTab.cart;
+      Navigator.of(context).pop();
+      messenger.showSnackBar(
         SnackBar(content: Text('Đã thêm $added sản phẩm vào giỏ (${region.name})'), backgroundColor: AppColors.green),
       );
     } catch (e) {
@@ -75,7 +109,7 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
       backgroundColor: const Color(0xFFF4F6F9),
       body: Column(
         children: [
-          SubHeader(title: 'Đơn #${widget.orderId}'),
+          SubHeader(title: _orderLabel),
           Expanded(
             child: FutureBuilder<Map<String, dynamic>>(
               future: _future,
@@ -99,7 +133,7 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
                         children: [
                           Row(
                             children: [
-                              Expanded(child: Text('${o['code'] ?? 'Đơn #${widget.orderId}'}', style: AppTheme.sora(size: 18, weight: FontWeight.w800))),
+                              Expanded(child: Text(_orderLabel, style: AppTheme.sora(size: 18, weight: FontWeight.w800))),
                               StatusBadge(text: '${o['status_text'] ?? ''}'),
                             ],
                           ),

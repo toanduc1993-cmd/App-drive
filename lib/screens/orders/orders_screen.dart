@@ -143,7 +143,8 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
 
   Widget _card(OrderSummary o) {
     return AppCard(
-      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => OrderDetailScreen(orderId: o.id))),
+      onTap: () => Navigator.of(context)
+          .push(MaterialPageRoute(builder: (_) => OrderDetailScreen(orderId: o.id, orderCode: o.code))),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
