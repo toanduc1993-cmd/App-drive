@@ -133,17 +133,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               radius: 20,
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 16),
               child: GridView.count(
-                crossAxisCount: 4,
+                // 3 cột cho 5 mục → hàng 3 + hàng 2 (cân đối hơn 4+1).
+                // Ô rộng hơn nên tăng childAspectRatio (0.82 × 4/3) để chiều cao giữ như cũ.
+                crossAxisCount: 3,
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
                 mainAxisSpacing: 14,
-                childAspectRatio: 0.82,
+                childAspectRatio: 1.1,
                 children: [
                   MenuGridItem(icon: Icons.grid_view_rounded, label: 'Danh mục', color: AppColors.brand, bg: AppColors.tintBlue, onTap: () => widget.onNavigate(1)),
                   MenuGridItem(icon: Icons.refresh_rounded, label: 'Đặt lại đơn', color: AppColors.green, bg: AppColors.tintGreen, onTap: () => widget.onNavigate(3)),
                   MenuGridItem(icon: Icons.local_offer_outlined, label: 'Khuyến mãi', color: AppColors.red, bg: AppColors.tintRed, onTap: () => _push(const PromotionsScreen())),
-                  MenuGridItem(icon: Icons.credit_card_rounded, label: 'Công nợ', color: AppColors.amber, bg: AppColors.tintAmber, onTap: () => _push(const DebtScreen())),
-                  MenuGridItem(icon: Icons.stars_rounded, label: 'Tích điểm', color: AppColors.purple, bg: AppColors.tintPurple, onTap: () => _push(const WalletScreen())),
+                  // Bỏ "Công nợ" và "Tích điểm": đã bấm được ở 2 thẻ "Công nợ hiện tại" / "Điểm tích lũy" phía trên.
                   MenuGridItem(icon: Icons.card_giftcard_rounded, label: 'Đổi quà', color: AppColors.red, bg: AppColors.tintRed, onTap: _soon),
                   MenuGridItem(icon: Icons.bar_chart_rounded, label: 'Báo cáo', color: AppColors.green, bg: AppColors.tintGreen, onTap: _soon),
                 ],

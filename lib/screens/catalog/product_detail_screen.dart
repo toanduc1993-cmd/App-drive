@@ -114,9 +114,14 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('Từ ${_fmtQty(t.minQty)}${p.unitName.isEmpty ? '' : ' ${p.unitName}'}',
-                              style: const TextStyle(color: Color(0xFF44546A))),
-                          Text(formatVnd(t.price ?? 0), style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.blue)),
+                          // Hiển thị theo ĐƠN VỊ đã cấu hình trong bảng giá (vd "Từ 1 Thùng (10)"),
+                          // không quy nhỏ về ĐVCB. Bậc không đặt đơn vị → dùng ĐVT của SP.
+                          Text(
+                            'Từ ${_fmtQty(t.minQtyUnit)} ${t.unitName.isNotEmpty ? t.unitName : p.unitName}'.trimRight(),
+                            style: const TextStyle(color: Color(0xFF44546A)),
+                          ),
+                          Text(formatVnd(t.priceUnit ?? t.price ?? 0),
+                              style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.blue)),
                         ],
                       ),
                     )),

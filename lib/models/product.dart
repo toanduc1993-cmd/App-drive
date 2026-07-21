@@ -15,17 +15,35 @@ class ProductUnit {
       );
 }
 
-/// Một bậc giá theo số lượng (sale_price_tier): mua từ [minQty] trở lên → giá [price]/ĐVCB.
+/// Một bậc giá theo số lượng (sale_price_tier).
+/// [minQty]/[price] theo ĐVCB; [minQtyUnit]/[priceUnit]/[unitName] theo ĐƠN VỊ ĐÃ CẤU HÌNH
+/// trong bảng giá (vd "Thùng (10)") — UI hiển thị theo đơn vị này cho đúng ý người cấu hình.
 class PriceTier {
   final num minQty;
   final num? price;
+  final num minQtyUnit;
+  final num? priceUnit;
+  final String unitName;
 
-  const PriceTier({required this.minQty, this.price});
+  const PriceTier({
+    required this.minQty,
+    this.price,
+    num? minQtyUnit,
+    this.priceUnit,
+    this.unitName = '',
+  }) : minQtyUnit = minQtyUnit ?? minQty;
 
-  factory PriceTier.fromJson(Map<String, dynamic> j) => PriceTier(
-        minQty: (j['min_qty'] as num?) ?? 0,
-        price: j['price'] as num?,
-      );
+  factory PriceTier.fromJson(Map<String, dynamic> j) {
+    final minQty = (j['min_qty'] as num?) ?? 0;
+    final price = j['price'] as num?;
+    return PriceTier(
+      minQty: minQty,
+      price: price,
+      minQtyUnit: (j['min_qty_unit'] as num?) ?? minQty,
+      priceUnit: (j['price_unit'] as num?) ?? price,
+      unitName: (j['unit_name'] ?? '').toString(),
+    );
+  }
 }
 
 /// Một thành phần trong combo (product_combo).
