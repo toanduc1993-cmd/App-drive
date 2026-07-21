@@ -218,6 +218,16 @@ class MemberApi {
     ]);
   }
 
+  // ---- App version (bắt buộc cập nhật) ----
+
+  /// Trả cấu hình phiên bản; gửi kèm [build] để server tự kết luận `force`.
+  Future<Map<String, dynamic>> appVersion({int? build}) async {
+    final data = await ApiClient.execute('bt.member.app', 'version', args: [
+      {'build': build, 'platform': 'mobile'}
+    ]);
+    return (data as Map).cast<String, dynamic>();
+  }
+
   // ---- Notification ----
 
   Future<List<Map<String, dynamic>>> inbox() async {

@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../providers/providers.dart';
 import '../providers/session_provider.dart';
 import '../services/token_storage.dart';
+import '../services/version_gate.dart';
 import '../theme/app_theme.dart';
 import '../widgets/bt_logo.dart';
+import 'force_update_screen.dart';
 import 'home/home_shell.dart';
 import 'login/biometric_lock_screen.dart';
 import 'login/login_screen.dart';
@@ -30,6 +33,13 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
     final status = ref.read(sessionProvider).status;
     if (status != SessionStatus.authenticated) {
       Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const LoginScreen()));
+      return;
+    }
+    // Chặn bản cũ đã ngừng hỗ trợ (pilot) TRƯỚC khi vào app. Fail-open nếu không kiểm tra được.
+    final version = await VersionGate(ref.read(memberApiProvider)).check();
+    if (!mounted) return;
+    if (version.blocked) {
+      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => ForceUpdateScreen(check: version)));
       return;
     }
     // ACC-05 — nếu bật mở khóa sinh trắc học → yêu cầu xác thực trước khi vào app.

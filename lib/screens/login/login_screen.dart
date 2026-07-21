@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../providers/providers.dart';
 import '../../providers/session_provider.dart';
+import '../../services/app_info.dart';
+import '../../services/version_gate.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/bt_logo.dart';
 import '../account/change_password_screen.dart';
+import '../force_update_screen.dart';
 import '../home/home_shell.dart';
 
 /// Đăng nhập bằng SĐT + mật khẩu (ACC-01) — style theo prototype (gradient + card nổi).
@@ -43,6 +47,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     try {
       await ref.read(sessionProvider.notifier).login(phone, pass);
       if (!mounted) return;
+      // Đăng nhập trên bản đã ngừng hỗ trợ → chặn ngay, không cho vào app.
+      final version = await VersionGate(ref.read(memberApiProvider)).check();
+      if (!mounted) return;
+      if (version.blocked) {
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => ForceUpdateScreen(check: version)),
+          (route) => false,
+        );
+        return;
+      }
       final mustChange = ref.read(sessionProvider).profile?.mustChangePassword == true;
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => mustChange ? const ChangePasswordScreen(forced: true) : const HomeShell()),
@@ -151,7 +165,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   ),
                 ),
                 const SizedBox(height: 24),
-                Text('Phiên bản 1.0 · Dành cho thành viên', style: AppTheme.manrope(size: 13, color: AppColors.muted)),
+                Text(
+                  AppInfo.label.isEmpty
+                      ? 'Dành cho thành viên'
+                      : 'Phiên bản ${AppInfo.label} · Dành cho thành viên',
+                  style: AppTheme.manrope(size: 13, color: AppColors.muted),
+                ),
                 const SizedBox(height: 24),
               ],
             ),

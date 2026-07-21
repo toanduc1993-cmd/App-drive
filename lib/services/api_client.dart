@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../config/app_config.dart';
+import 'app_info.dart';
 import 'device_info_service.dart';
 import 'session_manager.dart';
 import 'token_storage.dart';
@@ -48,6 +49,25 @@ class ApiClient {
 
   static bool get _shouldLog => kDebugMode || AppConfig.instance.isDev;
 
+  /// Header nhận diện phiên bản app — gắn vào MỌI request để server thống kê được
+  /// phân bố phiên bản và có thể chặn bản cũ ngay ở tầng middleware sau này.
+  /// Bỏ qua giá trị rỗng để không gửi header vô nghĩa.
+  static Map<String, String> get _appHeaders {
+    final h = <String, String>{'X-App-Client': 'btnet-member'};
+    if (AppInfo.version.isNotEmpty) h['X-App-Version'] = AppInfo.version;
+    if (AppInfo.buildNumber.isNotEmpty) h['X-App-Build'] = AppInfo.buildNumber;
+    h['X-App-Platform'] = defaultTargetPlatform.name; // android / iOS / ...
+    h['X-App-Env'] = AppConfig.instance.environment.name; // dev / staging / prod
+    return h;
+  }
+
+  /// Header chuẩn cho request JSON (kèm nhận diện phiên bản).
+  static Map<String, String> _headers({String? token}) => {
+        'Content-Type': 'application/json',
+        ..._appHeaders,
+        if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+      };
+
   // ---- Token lifecycle ----
 
   static Future<void> _ensureValidToken() async {
@@ -73,7 +93,7 @@ class ApiClient {
     final device = await DeviceInfoService.getDeviceId();
     final body = jsonEncode({'refreshToken': refreshToken, 'device': device});
     _logRequest('POST', url, body: '{"refreshToken":"***","device":"$device"}');
-    final response = await _client.post(url, headers: {'Content-Type': 'application/json'}, body: body);
+    final response = await _client.post(url, headers: _headers(), body: body);
     _logResponse('POST', url, response);
     if (response.statusCode == 200) {
       final data = _unwrap(response);
@@ -122,7 +142,7 @@ class ApiClient {
     final device = await DeviceInfoService.getDeviceId();
     final body = jsonEncode({'username': username, 'password': password, 'device': device});
     _logRequest('POST', url, body: '{"username":"$username","password":"***","device":"$device"}');
-    final response = await _client.post(url, headers: {'Content-Type': 'application/json'}, body: body);
+    final response = await _client.post(url, headers: _headers(), body: body);
     _logResponse('POST', url, response);
     if (response.statusCode != 200) {
       // Bóc envelope để lấy message lỗi tiếng Việt; nếu không phải envelope thì báo chung.
@@ -138,10 +158,7 @@ class ApiClient {
     final token = await TokenStorage.getToken();
     final url = Uri.parse('${AppConfig.instance.baseUrl}/$model/$method');
     final body = jsonEncode(args);
-    final headers = {
-      'Content-Type': 'application/json',
-      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
-    };
+    final headers = _headers(token: token);
     _logRequest('POST', url, headers: headers, body: body);
     try {
       final response = await _client.post(url, headers: headers, body: body);

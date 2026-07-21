@@ -35,6 +35,7 @@ dependencies:
 
   # UI theo prototype: Manrope (body) + Sora (tiêu đề/giá)
   google_fonts: ^6.2.1
+  package_info_plus: ^9.0.1
 
   # Push notification (FCM) — HOÃN tới khi có Firebase project (ADR §3.7):
   # firebase_core, firebase_messaging thêm ở slice sau khi có service account.

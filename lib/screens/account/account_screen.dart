@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../providers/providers.dart';
 import '../../providers/region_provider.dart';
 import '../../providers/session_provider.dart';
+import '../../services/app_info.dart';
 import '../../services/biometric_service.dart';
 import '../../services/token_storage.dart';
 import '../../theme/app_theme.dart';
@@ -148,7 +149,10 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                   child: AppCard(onTap: _logout, child: Center(child: Text('Đăng xuất', style: AppTheme.manrope(size: 16, weight: FontWeight.w700, color: AppColors.red)))),
                 ),
                 const SizedBox(height: 16),
-                Text('BTNET · Phiên bản 1.0', style: AppTheme.manrope(size: 13, color: AppColors.muted)),
+                Text(
+                  AppInfo.label.isEmpty ? 'BTNET' : 'BTNET · Phiên bản ${AppInfo.label}',
+                  style: AppTheme.manrope(size: 13, color: AppColors.muted),
+                ),
               ],
             ),
           ),
