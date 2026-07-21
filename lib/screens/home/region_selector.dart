@@ -39,7 +39,16 @@ class RegionSelector extends ConsumerWidget {
           children: [
             Icon(Icons.location_on_outlined, size: 16, color: fg),
             const SizedBox(width: 5),
-            Text('Khu vực: ${current.name}', style: AppTheme.manrope(size: 13.5, weight: FontWeight.w600, color: fg)),
+            // Flexible + ellipsis: tên khu vực dài không làm tràn hàng (RenderFlex overflow).
+            // Bỏ tiền tố "Khu vực:" — icon ghim đã thể hiện, nhường chỗ cho tên hiển thị đủ.
+            Flexible(
+              child: Text(
+                current.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTheme.manrope(size: 13.5, weight: FontWeight.w600, color: fg),
+              ),
+            ),
             Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: fg),
           ],
         ),

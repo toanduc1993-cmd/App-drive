@@ -15,6 +15,54 @@ class ProductUnit {
       );
 }
 
+/// Một bậc giá theo số lượng (sale_price_tier): mua từ [minQty] trở lên → giá [price]/ĐVCB.
+class PriceTier {
+  final num minQty;
+  final num? price;
+
+  const PriceTier({required this.minQty, this.price});
+
+  factory PriceTier.fromJson(Map<String, dynamic> j) => PriceTier(
+        minQty: (j['min_qty'] as num?) ?? 0,
+        price: j['price'] as num?,
+      );
+}
+
+/// Một thành phần trong combo (product_combo).
+class ComboItem {
+  final int productId;
+  final String code;
+  final String name;
+  final num quantity; // theo đơn vị cơ bản
+  final num? qtyUnit; // theo đơn vị hiển thị (nếu có)
+  final String unitName;
+
+  const ComboItem({
+    required this.productId,
+    this.code = '',
+    this.name = '',
+    this.quantity = 0,
+    this.qtyUnit,
+    this.unitName = '',
+  });
+
+  factory ComboItem.fromJson(Map<String, dynamic> j) => ComboItem(
+        productId: (j['product_id'] as num?)?.toInt() ?? 0,
+        code: (j['code'] ?? '').toString(),
+        name: (j['name'] ?? '').toString(),
+        quantity: (j['quantity'] as num?) ?? 0,
+        qtyUnit: j['qty_unit'] as num?,
+        unitName: (j['unit_name'] ?? '').toString(),
+      );
+
+  /// Số lượng hiển thị: ưu tiên theo ĐVT (vd "5 Thùng (24)"), fallback ĐVCB.
+  String get qtyText {
+    final q = qtyUnit ?? quantity;
+    final s = q == q.roundToDouble() ? q.toInt().toString() : q.toString();
+    return unitName.isEmpty ? s : '$s $unitName';
+  }
+}
+
 /// Sản phẩm hiển thị trong catalog. Giữ map thô để linh hoạt với response BE.
 class Product {
   final int id;
@@ -24,7 +72,10 @@ class Product {
   final num price;
   final String unitName;
   final num instock;
+  final bool isCombo;
   final List<ProductUnit> units;
+  final List<PriceTier> tiers;
+  final List<ComboItem> comboItems;
   // PDP-01/03 — thông số & mô tả
   final String description;
   final num? weight;
@@ -40,7 +91,10 @@ class Product {
     this.price = 0,
     this.unitName = '',
     this.instock = 0,
+    this.isCombo = false,
     this.units = const [],
+    this.tiers = const [],
+    this.comboItems = const [],
     this.description = '',
     this.weight,
     this.origin = '',
@@ -74,7 +128,15 @@ class Product {
       price: price,
       unitName: unitName,
       instock: (j['instock'] as num?) ?? 0,
+      isCombo: j['is_combo'] == true,
       units: units,
+      tiers: ((j['tiers'] as List?) ?? const [])
+          .map((e) => PriceTier.fromJson((e as Map).cast<String, dynamic>()))
+          .where((t) => t.price != null) // bỏ bậc chưa đặt giá
+          .toList(),
+      comboItems: ((j['combo_items'] as List?) ?? const [])
+          .map((e) => ComboItem.fromJson((e as Map).cast<String, dynamic>()))
+          .toList(),
       description: (j['description'] ?? '').toString(),
       weight: j['weight'] as num?,
       origin: (j['origin'] ?? '').toString(),
@@ -84,6 +146,25 @@ class Product {
   }
 
   bool get inStock => instock > 0;
+
+  /// Chỉ hiện bảng bậc giá khi có từ 2 bậc trở lên (1 bậc = giá cơ sở, hiện thừa).
+  bool get hasTierPricing => tiers.length >= 2;
+
+  /// Giá để HIỂN THỊ: giá cơ sở nếu đã cấu hình (>0); chưa đặt thì lấy giá bậc đầu tiên
+  /// (bậc min_qty nhỏ nhất — tức giá khi mua ít nhất). Tránh hiện "0 ₫" với SP chỉ cấu hình bậc.
+  num get displayPrice {
+    if (price > 0) return price;
+    for (final t in tiers) {
+      if (t.price != null && t.price! > 0) return t.price!;
+    }
+    return price;
+  }
+
+  /// Có nhiều mức giá khác nhau theo số lượng → UI hiện "từ {displayPrice}".
+  bool get hasPriceRange {
+    final distinct = tiers.where((t) => t.price != null).map((t) => t.price).toSet();
+    return distinct.length >= 2;
+  }
 
   /// Đơn vị mặc định (nhỏ nhất) để thêm vào giỏ.
   ProductUnit? get defaultUnit => units.isNotEmpty ? units.first : null;

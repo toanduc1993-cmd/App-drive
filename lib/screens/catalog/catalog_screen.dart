@@ -151,8 +151,9 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
               Row(
                 children: [
                   Text('Danh mục', style: AppTheme.sora(size: 21, weight: FontWeight.w800)),
-                  const Spacer(),
-                  const RegionSelector(),
+                  const SizedBox(width: 12),
+                  // Flexible: chip khu vực co lại khi tên dài, thay vì tràn ra ngoài.
+                  const Flexible(child: Align(alignment: Alignment.centerRight, child: RegionSelector())),
                 ],
               ),
               const SizedBox(height: 12),
@@ -323,8 +324,11 @@ class _ProductTile extends ConsumerWidget {
                 Row(
                   children: [
                     Text(product.code, style: AppTheme.manrope(size: 13, color: AppColors.muted)),
-                    const SizedBox(width: 8),
-                    _stockBadge(product),
+                    // Combo: tồn tính theo linh kiện, không có tồn riêng → KHÔNG hiện nhãn "Hết/Còn hàng".
+                    if (!product.isCombo) ...[
+                      const SizedBox(width: 8),
+                      _stockBadge(product),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 10),
@@ -334,7 +338,10 @@ class _ProductTile extends ConsumerWidget {
                     Expanded(
                       child: RichText(
                         text: TextSpan(children: [
-                          TextSpan(text: formatVnd(product.price), style: AppTheme.sora(size: 19, weight: FontWeight.w800, color: AppColors.brand)),
+                          // Có nhiều bậc giá → "từ X" (X = giá ở bậc nhỏ nhất).
+                          if (product.hasPriceRange)
+                            TextSpan(text: 'từ ', style: AppTheme.manrope(size: 13, color: AppColors.muted)),
+                          TextSpan(text: formatVnd(product.displayPrice), style: AppTheme.sora(size: 19, weight: FontWeight.w800, color: AppColors.brand)),
                           if (product.unitName.isNotEmpty)
                             TextSpan(text: ' /${product.unitName}', style: AppTheme.manrope(size: 13, color: AppColors.muted)),
                         ]),

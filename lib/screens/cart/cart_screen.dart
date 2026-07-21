@@ -30,6 +30,11 @@ class _CartScreenState extends ConsumerState<CartScreen> {
     setState(() => _previewing = true);
     try {
       final data = await ref.read(memberApiProvider).preview(lines.map((l) => l.toApiLine()).toList());
+      // Giá bậc thang: server trả giá đã chọn bậc theo số lượng → cập nhật lại dòng giỏ.
+      final region = ref.read(regionProvider).current;
+      if (region != null) {
+        ref.read(cartProvider.notifier).applyPreviewPrices(region.id, (data['lines'] as List?) ?? const []);
+      }
       if (mounted) setState(() => _preview = data);
     } catch (_) {
       if (mounted) setState(() => _preview = null);
@@ -80,7 +85,13 @@ class _CartScreenState extends ConsumerState<CartScreen> {
                 ),
               Text('Giỏ hàng', style: AppTheme.sora(size: 21, weight: FontWeight.w800)),
               const Spacer(),
-              if (regionName != null) Text(regionName, style: AppTheme.manrope(size: 14, weight: FontWeight.w600, color: AppColors.muted)),
+              if (regionName != null)
+                Flexible(
+                  child: Text(regionName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTheme.manrope(size: 14, weight: FontWeight.w600, color: AppColors.muted)),
+                ),
               if (onClear != null)
                 IconButton(icon: const Icon(Icons.delete_outline, color: AppColors.muted), onPressed: onClear),
             ],

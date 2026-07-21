@@ -45,7 +45,9 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
           }
           final p = snap.data!;
           _unit ??= p.defaultUnit;
-          final price = _unit?.price ?? p.price;
+          // Giá đơn vị đang chọn; chưa cấu hình (0) thì lấy giá bậc đầu tiên để không hiện "0 ₫".
+          final unitPrice = _unit?.price ?? p.price;
+          final price = unitPrice > 0 ? unitPrice : p.displayPrice;
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
@@ -55,11 +57,74 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
               const SizedBox(height: 4),
               Text('Mã: ${p.code}', style: const TextStyle(color: Colors.grey)),
               const SizedBox(height: 12),
-              Text(formatVnd(price), style: const TextStyle(fontSize: 22, color: Colors.blue, fontWeight: FontWeight.bold)),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  if (p.hasPriceRange)
+                    const Padding(
+                      padding: EdgeInsets.only(right: 4),
+                      child: Text('từ', style: TextStyle(fontSize: 14, color: Colors.grey)),
+                    ),
+                  Text(formatVnd(price), style: const TextStyle(fontSize: 22, color: Colors.blue, fontWeight: FontWeight.bold)),
+                ],
+              ),
               const SizedBox(height: 8),
-              Text(p.inStock ? 'Còn hàng · Tồn khả dụng: ${p.instock}' : 'Tạm hết hàng',
-                  style: TextStyle(color: p.inStock ? const Color(0xFF1E9E5A) : const Color(0xFFD64545), fontWeight: FontWeight.w600)),
-              const SizedBox(height: 16),
+              // Combo: không hiện trạng thái tồn kho (tồn tính theo linh kiện).
+              if (!p.isCombo)
+                Text(p.inStock ? 'Còn hàng · Tồn khả dụng: ${p.instock}' : 'Tạm hết hàng',
+                    style: TextStyle(color: p.inStock ? const Color(0xFF1E9E5A) : const Color(0xFFD64545), fontWeight: FontWeight.w600)),
+              if (!p.isCombo) const SizedBox(height: 16),
+              // Combo → liệt kê thành phần bên trong.
+              if (p.isCombo && p.comboItems.isNotEmpty) ...[
+                const Text('Thành phần combo', style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                ...p.comboItems.map((it) => Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Padding(
+                            padding: EdgeInsets.only(top: 3, right: 8),
+                            child: Icon(Icons.inventory_2_outlined, size: 16, color: Color(0xFF6B7C93)),
+                          ),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(it.name.isEmpty ? it.code : it.name, style: const TextStyle(height: 1.3)),
+                                if (it.code.isNotEmpty)
+                                  Text(it.code, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text('× ${it.qtyText}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                    )),
+                const SizedBox(height: 16),
+              ],
+              // Giá bậc thang → mua càng nhiều giá càng tốt.
+              if (p.hasTierPricing) ...[
+                const Text('Giá theo số lượng', style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                ...p.tiers.map((t) => Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text('Từ ${_fmtQty(t.minQty)}${p.unitName.isEmpty ? '' : ' ${p.unitName}'}',
+                              style: const TextStyle(color: Color(0xFF44546A))),
+                          Text(formatVnd(t.price ?? 0), style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.blue)),
+                        ],
+                      ),
+                    )),
+                const SizedBox(height: 4),
+                const Text('Giá áp theo tổng số lượng đặt của sản phẩm này.',
+                    style: TextStyle(fontSize: 12, color: Colors.grey)),
+                const SizedBox(height: 16),
+              ],
               if (p.description.isNotEmpty) ...[
                 const Text('Mô tả', style: TextStyle(fontWeight: FontWeight.bold)),
                 const SizedBox(height: 6),
@@ -111,6 +176,9 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
       ),
     );
   }
+
+  /// Số lượng gọn: bỏ phần thập phân thừa (1.000 → 1).
+  String _fmtQty(num v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString();
 
   bool _hasSpecs(Product p) =>
       p.weight != null || p.origin.isNotEmpty || p.manufacturerCode.isNotEmpty || p.barcode.isNotEmpty;

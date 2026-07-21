@@ -68,6 +68,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     if (lines.isEmpty) return;
     try {
       final data = await ref.read(memberApiProvider).preview(lines.map((l) => l.toApiLine()).toList());
+      // Đồng bộ giá đã chọn bậc từ server để dòng SP + tổng tiền khớp đơn sẽ tạo.
+      ref.read(cartProvider.notifier).applyPreviewPrices(region.id, (data['lines'] as List?) ?? const []);
       if (mounted) setState(() => _preview = data);
     } catch (_) {}
   }

@@ -91,6 +91,29 @@ class CartController extends StateNotifier<Map<int, List<CartLine>>> {
     _setRegionLines(regionId, lines);
   }
 
+  /// Đồng bộ giá từ kết quả `preview` của server (giá đã CHỌN BẬC theo số lượng).
+  /// Server là nguồn đúng — tránh app tự tính bậc rồi lệch với lúc tạo đơn (đơn sẽ bị chặn).
+  /// [previewLines] = mảng `lines` trong response preview.
+  void applyPreviewPrices(int regionId, List<dynamic> previewLines) {
+    if (previewLines.isEmpty) return;
+    final lines = [...linesFor(regionId)];
+    var changed = false;
+    for (final raw in previewLines) {
+      if (raw is! Map) continue;
+      final m = raw.cast<String, dynamic>();
+      final product = (m['product'] as num?)?.toInt();
+      final unit = (m['unit'] as num?)?.toInt();
+      final price = m['price'] as num?;
+      if (product == null || unit == null || price == null) continue;
+      final idx = lines.indexWhere((l) => l.product == product && l.unit == unit);
+      if (idx >= 0 && lines[idx].price != price) {
+        lines[idx].price = price;
+        changed = true;
+      }
+    }
+    if (changed) _setRegionLines(regionId, lines);
+  }
+
   void removeLine(int regionId, int product, int unit) {
     final lines = [...linesFor(regionId)]..removeWhere((l) => l.product == product && l.unit == unit);
     _setRegionLines(regionId, lines);

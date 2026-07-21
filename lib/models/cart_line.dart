@@ -3,7 +3,7 @@ class CartLine {
   final int product;
   final String code;
   final String name;
-  final num price;
+  num price; // đổi theo bậc thang khi số lượng thay đổi (server preview quyết định)
   final int unit;
   final String unitName;
   final String? image;
