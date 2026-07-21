@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../config/app_config.dart';
 import '../../providers/providers.dart';
 import '../../providers/session_provider.dart';
 import '../../services/app_info.dart';
@@ -169,8 +170,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   AppInfo.label.isEmpty
                       ? 'Dành cho thành viên'
                       : 'Phiên bản ${AppInfo.label} · Dành cho thành viên',
+                  textAlign: TextAlign.center,
                   style: AppTheme.manrope(size: 13, color: AppColors.muted),
                 ),
+                // Bản không phải prod: nói rõ đang nối backend nào, tránh test nhầm môi trường.
+                if (!AppConfig.instance.isProd) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    AppConfig.instance.environmentBadge,
+                    textAlign: TextAlign.center,
+                    style: AppTheme.manrope(size: 12, weight: FontWeight.w700, color: AppColors.amber),
+                  ),
+                ],
                 const SizedBox(height: 24),
               ],
             ),

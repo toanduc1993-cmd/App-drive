@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../config/app_config.dart';
 import '../../providers/providers.dart';
 import '../../providers/region_provider.dart';
 import '../../providers/session_provider.dart';
@@ -153,6 +154,16 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                   AppInfo.label.isEmpty ? 'BTNET' : 'BTNET · Phiên bản ${AppInfo.label}',
                   style: AppTheme.manrope(size: 13, color: AppColors.muted),
                 ),
+                // Bản không phải prod: hiện môi trường + backend đang kết nối.
+                if (!AppConfig.instance.isProd)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      AppConfig.instance.environmentBadge,
+                      textAlign: TextAlign.center,
+                      style: AppTheme.manrope(size: 12, weight: FontWeight.w700, color: AppColors.amber),
+                    ),
+                  ),
               ],
             ),
           ),

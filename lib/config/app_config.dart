@@ -69,4 +69,17 @@ class AppConfig {
   bool get canSwitchEnvironment => !kReleaseMode;
   bool get isDev => environment == Environment.dev;
   bool get isProd => environment == Environment.prod;
+
+  /// Host của backend đang kết nối (vd "lilog1.lab.liberico.com.vn").
+  /// Dùng để hiển thị ở bản KHÔNG phải production, tránh test nhầm môi trường.
+  String get apiHost {
+    try {
+      return Uri.parse(baseUrl).host;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// Nhãn ngắn cho badge môi trường, vd "LAB · lilog1.lab.liberico.com.vn".
+  String get environmentBadge => apiHost.isEmpty ? environmentLabel : '$environmentLabel · $apiHost';
 }
