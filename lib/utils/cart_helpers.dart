@@ -14,7 +14,7 @@ CartLine buildCartLine(Product p, {ProductUnit? unit, int quantity = 1}) {
     price: unitPrice > 0 ? unitPrice : p.displayPrice,
     unit: u?.id ?? 0,
     unitName: u?.displayName ?? p.unitName,
-    image: p.image,
+    image: p.listImage, // giỏ chỉ hiện ô 40–70px → dùng thumbnail cho nhẹ
     quantity: quantity,
   );
 }

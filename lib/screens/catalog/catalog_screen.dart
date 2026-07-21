@@ -313,7 +313,7 @@ class _ProductTile extends ConsumerWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ProductThumb(url: product.image, fallbackText: product.code, size: 88),
+          ProductThumb(url: product.listImage, fallbackText: product.code, size: 88),
           const SizedBox(width: 13),
           Expanded(
             child: Column(

@@ -1,3 +1,4 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
@@ -183,12 +184,24 @@ class ProductThumb extends StatelessWidget {
   final double size;
   @override
   Widget build(BuildContext context) {
-    return ClipRRect(borderRadius: BorderRadius.circular(14), child: SizedBox(width: size, height: size, child: _inner()));
+    return ClipRRect(borderRadius: BorderRadius.circular(14), child: SizedBox(width: size, height: size, child: _inner(context)));
   }
 
-  Widget _inner() {
+  Widget _inner(BuildContext context) {
     if (url == null || url!.isEmpty) return _ph();
-    return Image.network(url!, fit: BoxFit.cover, errorBuilder: (_, __, ___) => _ph(), loadingBuilder: (c, w, p) => p == null ? w : _ph());
+    // CachedNetworkImage: cache đĩa → mở lại app không tải lại ảnh danh mục.
+    // memCacheWidth: giải nén ĐÚNG cỡ ô hiển thị thay vì full 1200px — ô 88px chỉ tốn ~1/200 RAM.
+    // KHÔNG đặt maxWidthDiskCache: cache đĩa dùng chung theo URL, thu nhỏ ở đây sẽ làm
+    // gallery chi tiết SP nhận bản mờ.
+    final target = (size * MediaQuery.devicePixelRatioOf(context)).round();
+    return CachedNetworkImage(
+      imageUrl: url!,
+      fit: BoxFit.cover,
+      memCacheWidth: target,
+      memCacheHeight: target,
+      placeholder: (_, __) => _ph(),
+      errorWidget: (_, __, ___) => _ph(),
+    );
   }
 
   Widget _ph() => Container(

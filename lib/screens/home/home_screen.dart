@@ -246,7 +246,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ProductThumb(url: p.image, fallbackText: p.code, size: 134),
+            ProductThumb(url: p.listImage, fallbackText: p.code, size: 134),
             const SizedBox(height: 10),
             SizedBox(
               height: 38,

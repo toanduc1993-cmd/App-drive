@@ -87,6 +87,8 @@ class Product {
   final String code;
   final String name;
   final String? image;
+  /// Ảnh thu nhỏ 400px cho danh sách. Null với ảnh cũ → dùng [image].
+  final String? thumbImage;
   final num price;
   final String unitName;
   final num instock;
@@ -106,6 +108,7 @@ class Product {
     required this.code,
     required this.name,
     this.image,
+    this.thumbImage,
     this.price = 0,
     this.unitName = '',
     this.instock = 0,
@@ -143,6 +146,7 @@ class Product {
       code: (j['code'] ?? '').toString(),
       name: (j['name'] ?? j['display_name'] ?? '').toString(),
       image: j['image']?.toString(),
+      thumbImage: j['thumb_image']?.toString(),
       price: price,
       unitName: unitName,
       instock: (j['instock'] as num?) ?? 0,
@@ -164,6 +168,10 @@ class Product {
   }
 
   bool get inStock => instock > 0;
+
+  /// Ảnh cho DANH SÁCH: ưu tiên thumbnail 400px, ảnh cũ chưa có thumb thì dùng ảnh gốc.
+  /// (Chi tiết SP/gallery vẫn dùng [image] để zoom nét.)
+  String? get listImage => (thumbImage != null && thumbImage!.isNotEmpty) ? thumbImage : image;
 
   /// Chỉ hiện bảng bậc giá khi có từ 2 bậc trở lên (1 bậc = giá cơ sở, hiện thừa).
   bool get hasTierPricing => tiers.length >= 2;
