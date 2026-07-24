@@ -100,10 +100,11 @@ class MemberApi {
     return lines.map((e) => (e as Map).cast<String, dynamic>()).toList();
   }
 
-  Future<List<OrderSummary>> orders({List<dynamic> domain = const [], int limit = 20, int offset = 0}) async {
+  /// [group] = confirmed | delivering | delivered | canceled (null = tất cả nhóm hiển thị).
+  Future<List<OrderSummary>> orders({List<dynamic> domain = const [], int limit = 20, int offset = 0, String? group}) async {
     final data = await ApiClient.execute('bt.member.order', 'orders', args: [
       domain,
-      {'limit': limit, 'offset': offset}
+      {'limit': limit, 'offset': offset, if (group != null) 'group': group}
     ]);
     return ((data as List?) ?? const [])
         .map((e) => OrderSummary.fromJson((e as Map).cast<String, dynamic>()))
@@ -149,6 +150,49 @@ class MemberApi {
   Future<List<Map<String, dynamic>>> promotions() async {
     final data = await ApiClient.execute('bt.member.promotion', 'list');
     return ((data as List?) ?? const []).map((e) => (e as Map).cast<String, dynamic>()).toList();
+  }
+
+  // ---- Nội dung: bài viết khuyến mại + banner ----
+
+  /// [category] = promotion | news | guide | policy (null = tất cả loại).
+  Future<List<Map<String, dynamic>>> posts({int limit = 20, String? category}) async {
+    final data = await ApiClient.execute('bt.member.post', 'published', args: [
+      {'limit': limit, if (category != null) 'category': category}
+    ]);
+    return ((data as List?) ?? const []).map((e) => (e as Map).cast<String, dynamic>()).toList();
+  }
+
+  Future<Map<String, dynamic>> postDetail(int id) async {
+    final data = await ApiClient.execute('bt.member.post', 'detail', args: [
+      {'id': id}
+    ]);
+    return (data as Map).cast<String, dynamic>();
+  }
+
+  Future<List<Map<String, dynamic>>> banners() async {
+    final data = await ApiClient.execute('bt.member.banner', 'active_banners');
+    return ((data as List?) ?? const []).map((e) => (e as Map).cast<String, dynamic>()).toList();
+  }
+
+  // ---- Báo cáo (§4.12) ----
+
+  Future<Map<String, dynamic>> reportTopProducts({int months = 6, int limit = 10}) async {
+    final data = await ApiClient.execute('bt.member.report', 'top_products', args: [
+      {'months': months, 'limit': limit}
+    ]);
+    return (data as Map).cast<String, dynamic>();
+  }
+
+  Future<Map<String, dynamic>> reportFinance() async {
+    final data = await ApiClient.execute('bt.member.report', 'finance');
+    return (data as Map).cast<String, dynamic>();
+  }
+
+  Future<Map<String, dynamic>> reportLoyalty({int months = 6}) async {
+    final data = await ApiClient.execute('bt.member.report', 'loyalty', args: [
+      {'months': months}
+    ]);
+    return (data as Map).cast<String, dynamic>();
   }
 
   // ---- Support ----
@@ -198,16 +242,39 @@ class MemberApi {
         .toList();
   }
 
-  Future<MemberAddress> addressCreate({required int wardId, required String line1, String? label, bool isDefault = false}) async {
+  Future<MemberAddress> addressCreate({
+    required int wardId,
+    required String line1,
+    String? label,
+    String? contactName,
+    String? contactNumber,
+    bool isDefault = false,
+  }) async {
     final data = await ApiClient.execute('bt.member.address', 'create', args: [
-      {'ward_id': wardId, 'line1': line1, 'label': label, 'is_default': isDefault}
+      {
+        'ward_id': wardId, 'line1': line1, 'label': label,
+        'contact_name': contactName, 'contact_number': contactNumber,
+        'is_default': isDefault,
+      }
     ]);
     return MemberAddress.fromJson((data as Map).cast<String, dynamic>());
   }
 
-  Future<MemberAddress> addressUpdate({required int id, int? wardId, String? line1, String? label, bool? isDefault}) async {
+  Future<MemberAddress> addressUpdate({
+    required int id,
+    int? wardId,
+    String? line1,
+    String? label,
+    String? contactName,
+    String? contactNumber,
+    bool? isDefault,
+  }) async {
     final data = await ApiClient.execute('bt.member.address', 'update', args: [
-      {'id': id, 'ward_id': wardId, 'line1': line1, 'label': label, 'is_default': isDefault}
+      {
+        'id': id, 'ward_id': wardId, 'line1': line1, 'label': label,
+        'contact_name': contactName, 'contact_number': contactNumber,
+        'is_default': isDefault,
+      }
     ]);
     return MemberAddress.fromJson((data as Map).cast<String, dynamic>());
   }

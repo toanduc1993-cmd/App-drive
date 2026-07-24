@@ -154,6 +154,10 @@ class _AddressListScreenState extends ConsumerState<AddressListScreen> {
                 ),
                 if (a.label.isNotEmpty || a.isDefault) const SizedBox(height: 6),
                 Text(a.displayText.isEmpty ? a.line1 : a.displayText, style: AppTheme.manrope(size: 15, height: 1.4)),
+                if (a.contactLine.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(a.contactLine, style: AppTheme.manrope(size: 13, weight: FontWeight.w600, color: AppColors.secondary)),
+                ],
               ],
             ),
           ),

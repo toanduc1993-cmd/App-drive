@@ -16,20 +16,17 @@ class ProfileEditScreen extends ConsumerStatefulWidget {
 }
 
 class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
-  late final TextEditingController _contact;
   late final TextEditingController _billing;
   bool _loading = false;
 
   @override
   void initState() {
     super.initState();
-    _contact = TextEditingController();
     _billing = TextEditingController();
   }
 
   @override
   void dispose() {
-    _contact.dispose();
     _billing.dispose();
     super.dispose();
   }
@@ -38,7 +35,6 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
     setState(() => _loading = true);
     try {
       await ref.read(memberApiProvider).updateProfile(
-            contactNumber: _contact.text.trim().isEmpty ? null : _contact.text.trim(),
             billingName: _billing.text.trim().isEmpty ? null : _billing.text.trim(),
           );
       await ref.read(sessionProvider.notifier).refreshProfile();
@@ -87,8 +83,8 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
                 AppCard(
                   child: Column(
                     children: [
-                      _field(_contact, 'Người liên hệ / SĐT'),
-                      const SizedBox(height: 14),
+                      // Người nhận đã chuyển vào TỪNG địa chỉ giao (sổ địa chỉ ở trên) — ở đây
+                      // chỉ còn thông tin cấp tài khoản.
                       _field(_billing, 'Tên xuất hóa đơn'),
                     ],
                   ),

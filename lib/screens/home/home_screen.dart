@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/product.dart';
 import '../../providers/providers.dart';
@@ -7,11 +8,14 @@ import '../../providers/region_provider.dart';
 import '../../providers/session_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/format.dart';
+import '../../widgets/banner_carousel.dart';
 import '../../widgets/ui_kit.dart';
 import '../catalog/product_detail_screen.dart';
 import '../debt/debt_screen.dart';
 import '../notifications/notifications_screen.dart';
+import '../promotions/post_detail_screen.dart';
 import '../promotions/promotions_screen.dart';
+import '../reports/reports_screen.dart';
 import '../wallet/wallet_screen.dart';
 import 'region_selector.dart';
 
@@ -28,12 +32,42 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   num? _debt;
   num? _points;
   Future<List<Product>>? _suggest;
+  List<Map<String, dynamic>> _banners = const [];
 
   @override
   void initState() {
     super.initState();
     _loadStats();
+    _loadBanners();
     _suggest = ref.read(memberApiProvider).catalogProducts(limit: 8);
+  }
+
+  Future<void> _loadBanners() async {
+    try {
+      final b = await ref.read(memberApiProvider).banners();
+      if (mounted) setState(() => _banners = b);
+    } catch (_) {
+      // Không có banner / lỗi mạng → trang chủ vẫn chạy, chỉ ẩn khối banner.
+    }
+  }
+
+  /// Điều hướng theo cấu hình banner (link_type: post | product | url | none).
+  Future<void> _openBanner(Map<String, dynamic> b) async {
+    final type = (b['link_type'] ?? 'none').toString();
+    final value = (b['link_value'] ?? '').toString();
+    if (type == 'none' || value.isEmpty) return;
+    if (type == 'post') {
+      final id = int.tryParse(value);
+      if (id != null) _push(PostDetailScreen(postId: id));
+    } else if (type == 'product') {
+      final id = int.tryParse(value);
+      if (id != null) _push(ProductDetailScreen(productId: id));
+    } else if (type == 'url') {
+      final uri = Uri.tryParse(value.startsWith('http') ? value : 'https://$value');
+      if (uri != null && await canLaunchUrl(uri)) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      }
+    }
   }
 
   Future<void> _loadStats() async {
@@ -146,44 +180,48 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   MenuGridItem(icon: Icons.local_offer_outlined, label: 'Khuyến mãi', color: AppColors.red, bg: AppColors.tintRed, onTap: () => _push(const PromotionsScreen())),
                   // Bỏ "Công nợ" và "Tích điểm": đã bấm được ở 2 thẻ "Công nợ hiện tại" / "Điểm tích lũy" phía trên.
                   MenuGridItem(icon: Icons.card_giftcard_rounded, label: 'Đổi quà', color: AppColors.red, bg: AppColors.tintRed, onTap: _soon),
-                  MenuGridItem(icon: Icons.bar_chart_rounded, label: 'Báo cáo', color: AppColors.green, bg: AppColors.tintGreen, onTap: _soon),
+                  MenuGridItem(icon: Icons.bar_chart_rounded, label: 'Báo cáo', color: AppColors.green, bg: AppColors.tintGreen, onTap: () => _push(const ReportsScreen())),
                 ],
               ),
             ),
           ),
         ),
-        // Hero ưu đãi
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
-          child: Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(gradient: AppGradients.hero, borderRadius: BorderRadius.circular(20)),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('ƯU ĐÃI TUẦN NÀY', style: AppTheme.manrope(size: 12, weight: FontWeight.w700, color: Colors.white70)),
-                      const SizedBox(height: 6),
-                      Text('Nhiều chương trình khuyến mãi hấp dẫn', style: AppTheme.sora(size: 18, weight: FontWeight.w800, color: Colors.white, height: 1.25)),
-                      const SizedBox(height: 14),
-                      GestureDetector(
-                        onTap: _soon,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(11)),
-                          child: Text('Xem tất cả ưu đãi', style: AppTheme.manrope(size: 13.5, weight: FontWeight.w700, color: AppColors.ink)),
-                        ),
+        // Banner do admin cấu hình; chưa có banner thì rơi về khối ưu đãi tĩnh (trang chủ
+        // không bao giờ trống khoảng này).
+        if (_banners.isNotEmpty)
+          BannerCarousel(banners: _banners, onTap: _openBanner)
+        else
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
+            child: GestureDetector(
+              onTap: () => _push(const PromotionsScreen()),
+              child: Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(gradient: AppGradients.hero, borderRadius: BorderRadius.circular(20)),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('ƯU ĐÃI TUẦN NÀY', style: AppTheme.manrope(size: 12, weight: FontWeight.w700, color: Colors.white70)),
+                          const SizedBox(height: 6),
+                          Text('Nhiều chương trình khuyến mãi hấp dẫn', style: AppTheme.sora(size: 18, weight: FontWeight.w800, color: Colors.white, height: 1.25)),
+                          const SizedBox(height: 14),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(11)),
+                            child: Text('Xem tất cả ưu đãi', style: AppTheme.manrope(size: 13.5, weight: FontWeight.w700, color: AppColors.ink)),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                    const Icon(Icons.local_offer, size: 52, color: Colors.white38),
+                  ],
                 ),
-                const Icon(Icons.local_offer, size: 52, color: Colors.white38),
-              ],
+              ),
             ),
           ),
-        ),
         // Gợi ý cho bạn
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 24, 16, 10),
