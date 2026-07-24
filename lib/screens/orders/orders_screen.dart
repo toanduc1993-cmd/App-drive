@@ -21,18 +21,29 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
   late Future<List<OrderSummary>> _future;
   int _filter = 0;
 
-  static const _filters = ['Tất cả', 'Chờ duyệt', 'Đang giao', 'Hoàn tất'];
+  /// Tab khớp NHÓM trạng thái do server gom (bt.member.order.status_groups).
+  /// null = tất cả. Lọc ở SERVER nên không còn đoán trạng thái bằng so chuỗi như trước.
+  static const _filters = <({String label, String? group})>[
+    (label: 'Tất cả', group: null),
+    (label: 'Đã xác nhận', group: 'confirmed'),
+    (label: 'Đang giao', group: 'delivering'),
+    (label: 'Đã giao', group: 'delivered'),
+    (label: 'Đã hủy', group: 'canceled'),
+  ];
+
+  Future<List<OrderSummary>> _fetch() =>
+      ref.read(memberApiProvider).orders(limit: 50, group: _filters[_filter].group);
 
   @override
   void initState() {
     super.initState();
-    _future = ref.read(memberApiProvider).orders();
+    _future = _fetch();
   }
 
-  void _reload() => setState(() => _future = ref.read(memberApiProvider).orders());
+  void _reload() => setState(() => _future = _fetch());
 
   Future<void> _refresh() async {
-    final f = ref.read(memberApiProvider).orders();
+    final f = _fetch();
     setState(() => _future = f);
     await f; // để spinner kéo-làm-mới chờ tới khi tải xong
   }
@@ -44,20 +55,6 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
           child: SizedBox(height: c.maxHeight, child: Center(child: child)),
         ),
       );
-
-  bool _match(OrderSummary o) {
-    if (_filter == 0) return true;
-    final s = o.statusText.toLowerCase();
-    switch (_filter) {
-      case 1:
-        return s.contains('chờ') || s.contains('mới') || s.contains('duyệt') && !s.contains('đã duyệt');
-      case 2:
-        return s.contains('giao');
-      case 3:
-        return s.contains('hoàn tất') || s.contains('hoàn thành');
-    }
-    return true;
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -95,7 +92,7 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
                   itemBuilder: (_, i) {
                     final on = i == _filter;
                     return GestureDetector(
-                      onTap: () => setState(() => _filter = i),
+                      onTap: () => setState(() { _filter = i; _future = _fetch(); }),
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                         alignment: Alignment.center,
@@ -104,7 +101,7 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
                           borderRadius: BorderRadius.circular(11),
                           border: Border.all(color: on ? AppColors.brand : AppColors.line),
                         ),
-                        child: Text(_filters[i], style: AppTheme.manrope(size: 14, weight: FontWeight.w700, color: on ? Colors.white : AppColors.secondary)),
+                        child: Text(_filters[i].label, style: AppTheme.manrope(size: 14, weight: FontWeight.w700, color: on ? Colors.white : AppColors.secondary)),
                       ),
                     );
                   },
@@ -125,7 +122,7 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
         builder: (context, snap) {
           if (snap.connectionState == ConnectionState.waiting) return _fill(const CircularProgressIndicator());
           if (snap.hasError) return _fill(ErrorView(message: '${snap.error}', onRetry: _refresh));
-          final orders = (snap.data ?? const []).where(_match).toList();
+          final orders = snap.data ?? const <OrderSummary>[];
           if (orders.isEmpty) {
             return _fill(Text('Chưa có đơn hàng nào', style: AppTheme.manrope(color: AppColors.muted)));
           }
@@ -152,7 +149,7 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
             children: [
               Text(o.code.isEmpty ? 'Đơn #${o.id}' : o.code, style: AppTheme.sora(size: 15, weight: FontWeight.w800)),
               const Spacer(),
-              StatusBadge(text: o.statusText),
+              StatusBadge(text: o.displayStatus),
             ],
           ),
           const SizedBox(height: 4),

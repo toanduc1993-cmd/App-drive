@@ -1,7 +1,7 @@
 name: btnet_member
 description: "BTNET Member — App đặt hàng B2B cho thành viên kênh phân phối."
 publish_to: 'none'
-version: 0.1.0+7
+version: 0.1.0+8
 
 environment:
   sdk: ^3.9.0
@@ -36,6 +36,7 @@ dependencies:
   # UI theo prototype: Manrope (body) + Sora (tiêu đề/giá)
   google_fonts: ^6.2.1
   package_info_plus: ^9.0.1
+  flutter_html: ^3.0.0
 
   # Push notification (FCM) — HOÃN tới khi có Firebase project (ADR §3.7):
   # firebase_core, firebase_messaging thêm ở slice sau khi có service account.

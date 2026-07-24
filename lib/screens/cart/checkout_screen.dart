@@ -162,6 +162,9 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                       else ...[
                         if (_address!.label.isNotEmpty)
                           Text(_address!.label, style: AppTheme.manrope(size: 13, weight: FontWeight.w700, color: AppColors.brand)),
+                        // Người nhận của chính địa chỉ này — đơn sẽ giao cho người/số máy này.
+                        if (_address!.contactLine.isNotEmpty)
+                          Text(_address!.contactLine, style: AppTheme.manrope(size: 15, weight: FontWeight.w700)),
                         Text(_address!.displayText.isEmpty ? _address!.line1 : _address!.displayText,
                             style: AppTheme.manrope(size: 15, weight: FontWeight.w600, height: 1.4)),
                       ],

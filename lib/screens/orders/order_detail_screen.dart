@@ -103,6 +103,73 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
     }
   }
 
+  /// TRK-02 — Timeline lịch sử đơn (mới nhất trên cùng). Server chỉ trả mốc thời gian + hành động,
+  /// KHÔNG có username nhân viên nội bộ.
+  Widget _historyCard(List<dynamic> raw) {
+    final items = raw.whereType<Map>().map((e) => e.cast<String, dynamic>()).toList().reversed.toList();
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Lịch sử đơn hàng', style: AppTheme.manrope(size: 15, weight: FontWeight.w700)),
+          const SizedBox(height: 10),
+          for (var i = 0; i < items.length; i++)
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Cột mốc: chấm + đường nối (mốc mới nhất tô đậm).
+                  Column(
+                    children: [
+                      Container(
+                        width: 10,
+                        height: 10,
+                        margin: const EdgeInsets.only(top: 4),
+                        decoration: BoxDecoration(
+                          color: i == 0 ? AppColors.brand : AppColors.line,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      if (i != items.length - 1)
+                        Expanded(child: Container(width: 2, color: AppColors.line)),
+                    ],
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.only(bottom: i == items.length - 1 ? 0 : 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('${items[i]['action'] ?? ''}',
+                              style: AppTheme.manrope(
+                                  size: 14,
+                                  weight: i == 0 ? FontWeight.w700 : FontWeight.w500,
+                                  height: 1.3)),
+                          Text(_dateTime('${items[i]['created_at'] ?? ''}'),
+                              style: AppTheme.manrope(size: 12, color: AppColors.muted)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  String _dateTime(String iso) {
+    try {
+      final d = DateTime.parse(iso).toLocal();
+      String two(int n) => n.toString().padLeft(2, '0');
+      return '${two(d.day)}/${two(d.month)}/${d.year} · ${two(d.hour)}:${two(d.minute)}';
+    } catch (_) {
+      return iso;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -134,7 +201,7 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
                           Row(
                             children: [
                               Expanded(child: Text(_orderLabel, style: AppTheme.sora(size: 18, weight: FontWeight.w800))),
-                              StatusBadge(text: '${o['status_text'] ?? ''}'),
+                              StatusBadge(text: '${o['member_status_text'] ?? o['status_text'] ?? ''}'),
                             ],
                           ),
                           if ((o['created_at'] ?? '').toString().isNotEmpty) ...[
@@ -199,6 +266,10 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
                         ],
                       ),
                     ),
+                    if (((o['history'] as List?) ?? const []).isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      _historyCard((o['history'] as List).cast<dynamic>()),
+                    ],
                   ],
                 );
               },

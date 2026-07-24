@@ -8,6 +8,10 @@ class OrderSummary {
   final num received;
   final String paymentStatusText;
   final String? createdAt;
+  /// Nhóm trạng thái hiển thị cho member (confirmed/delivering/delivered/canceled) —
+  /// server gom từ trạng thái nội bộ, member không thấy mốc kho như "Đã yêu cầu XK".
+  final String memberStatus;
+  final String memberStatusText;
 
   const OrderSummary({
     required this.id,
@@ -18,7 +22,12 @@ class OrderSummary {
     this.received = 0,
     this.paymentStatusText = '',
     this.createdAt,
+    this.memberStatus = '',
+    this.memberStatusText = '',
   });
+
+  /// Nhãn trạng thái để hiển thị: ưu tiên nhóm member, fallback trạng thái gốc.
+  String get displayStatus => memberStatusText.isNotEmpty ? memberStatusText : statusText;
 
   /// Còn nợ của đơn (phải thu - đã thu).
   num get outstanding {
@@ -35,5 +44,7 @@ class OrderSummary {
         received: (j['received'] as num?) ?? 0,
         paymentStatusText: (j['payment_status_text'] ?? '').toString(),
         createdAt: j['created_at']?.toString(),
+        memberStatus: (j['member_status'] ?? '').toString(),
+        memberStatusText: (j['member_status_text'] ?? '').toString(),
       );
 }

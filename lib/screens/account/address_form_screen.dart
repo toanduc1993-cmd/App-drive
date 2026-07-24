@@ -18,6 +18,8 @@ class AddressFormScreen extends ConsumerStatefulWidget {
 class _AddressFormScreenState extends ConsumerState<AddressFormScreen> {
   final _line1 = TextEditingController();
   final _label = TextEditingController();
+  final _contactName = TextEditingController();
+  final _contactNumber = TextEditingController();
 
   List<Map<String, dynamic>> _provinces = [];
   List<Map<String, dynamic>> _wards = [];
@@ -39,6 +41,8 @@ class _AddressFormScreenState extends ConsumerState<AddressFormScreen> {
     if (a != null) {
       _line1.text = a.line1;
       _label.text = a.label;
+      _contactName.text = a.contactName;
+      _contactNumber.text = a.contactNumber;
       _provinceId = a.provinceId;
       _wardId = a.wardId;
       _isDefault = a.isDefault;
@@ -50,6 +54,8 @@ class _AddressFormScreenState extends ConsumerState<AddressFormScreen> {
   void dispose() {
     _line1.dispose();
     _label.dispose();
+    _contactName.dispose();
+    _contactNumber.dispose();
     super.dispose();
   }
 
@@ -117,6 +123,8 @@ class _AddressFormScreenState extends ConsumerState<AddressFormScreen> {
           wardId: _wardId,
           line1: _line1.text.trim(),
           label: _label.text.trim(),
+          contactName: _contactName.text.trim(),
+          contactNumber: _contactNumber.text.trim(),
           isDefault: _isDefault,
         );
       } else {
@@ -124,6 +132,8 @@ class _AddressFormScreenState extends ConsumerState<AddressFormScreen> {
           wardId: _wardId!,
           line1: _line1.text.trim(),
           label: _label.text.trim().isEmpty ? null : _label.text.trim(),
+          contactName: _contactName.text.trim().isEmpty ? null : _contactName.text.trim(),
+          contactNumber: _contactNumber.text.trim().isEmpty ? null : _contactNumber.text.trim(),
           isDefault: _isDefault,
         );
       }
@@ -178,6 +188,26 @@ class _AddressFormScreenState extends ConsumerState<AddressFormScreen> {
                         style: AppTheme.manrope(size: 16),
                         decoration: const InputDecoration(hintText: 'Số nhà, tên đường, thôn/ấp...'),
                       ),
+                      const SizedBox(height: 16),
+                      // Người nhận gắn theo TỪNG địa chỉ — lúc đặt hàng lấy đúng người của điểm giao này.
+                      _label2('Người nhận'),
+                      TextField(
+                        controller: _contactName,
+                        textCapitalization: TextCapitalization.words,
+                        style: AppTheme.manrope(size: 16),
+                        decoration: const InputDecoration(hintText: 'Tên người nhận hàng'),
+                      ),
+                      const SizedBox(height: 16),
+                      _label2('Số điện thoại người nhận'),
+                      TextField(
+                        controller: _contactNumber,
+                        keyboardType: TextInputType.phone,
+                        style: AppTheme.manrope(size: 16),
+                        decoration: const InputDecoration(hintText: 'VD: 0912 345 678'),
+                      ),
+                      const SizedBox(height: 6),
+                      Text('Để trống sẽ dùng tên và SĐT của tài khoản khi giao hàng.',
+                          style: AppTheme.manrope(size: 12, color: AppColors.muted)),
                       const SizedBox(height: 16),
                       _label2('Nhãn (không bắt buộc)'),
                       TextField(
