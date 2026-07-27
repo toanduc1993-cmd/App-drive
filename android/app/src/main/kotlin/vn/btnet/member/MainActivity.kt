@@ -1,4 +1,4 @@
-package com.btnet.btnet_member
+package vn.btnet.member
 
 import io.flutter.embedding.android.FlutterFragmentActivity
 
