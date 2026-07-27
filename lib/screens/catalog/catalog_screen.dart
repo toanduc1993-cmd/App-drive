@@ -37,28 +37,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
   String? _error;
   int? _regionId;
 
-  // CAT-01 — lọc theo ngành hàng
-  List<Map<String, dynamic>> _categories = [];
-  int? _categoryId;
-
   @override
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
-    _loadCategories();
-  }
-
-  Future<void> _loadCategories() async {
-    try {
-      final cats = await ref.read(memberApiProvider).categories();
-      if (mounted) setState(() => _categories = cats);
-    } catch (_) {}
-  }
-
-  void _selectCategory(int? id) {
-    if (_categoryId == id) return;
-    setState(() => _categoryId = id);
-    _resetAndLoad();
   }
 
   @override
@@ -88,7 +70,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
     if (_loading || !_hasMore) return;
     setState(() => _loading = true);
     try {
-      final page = await ref.read(memberApiProvider).catalogProducts(q: _search.text.trim(), categoryId: _categoryId, limit: _pageSize, offset: _offset);
+      final page = await ref.read(memberApiProvider).catalogProducts(q: _search.text.trim(), limit: _pageSize, offset: _offset);
       final fresh = page.where((p) => _ids.add(p.id)).toList();
       setState(() {
         _products.addAll(fresh);
@@ -192,45 +174,9 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                   ],
                 ),
               ),
-              if (_categories.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                _categoryChips(),
-              ],
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _categoryChips() {
-    return SizedBox(
-      height: 34,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: _categories.length + 1,
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
-        itemBuilder: (_, i) {
-          if (i == 0) return _chip('Tất cả', _categoryId == null, () => _selectCategory(null));
-          final c = _categories[i - 1];
-          final id = (c['id'] as num?)?.toInt();
-          return _chip('${c['name'] ?? ''}', _categoryId == id, () => _selectCategory(id));
-        },
-      ),
-    );
-  }
-
-  Widget _chip(String label, bool active, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: active ? AppColors.brand : AppColors.tintGrey,
-          borderRadius: BorderRadius.circular(11),
-        ),
-        child: Text(label, style: AppTheme.manrope(size: 14, weight: FontWeight.w600, color: active ? Colors.white : AppColors.secondary)),
       ),
     );
   }
