@@ -84,12 +84,6 @@ class _PromotionsScreenState extends ConsumerState<PromotionsScreen> {
                     children: [
                       // Bài viết do admin soạn — có ảnh, mở ra đọc chi tiết.
                       for (final p in data.posts) ...[_postTile(p), const SizedBox(height: 12)],
-                      if (data.posts.isNotEmpty && data.promos.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text('Chương trình đang áp dụng',
-                            style: AppTheme.sora(size: 16, weight: FontWeight.w800)),
-                        const SizedBox(height: 10),
-                      ],
                       for (final p in data.promos) ...[_tile(p), const SizedBox(height: 12)],
                     ],
                   );

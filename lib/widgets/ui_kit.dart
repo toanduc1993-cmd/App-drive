@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
@@ -32,21 +34,86 @@ class AppCard extends StatelessWidget {
 }
 
 /// Header gradient xanh bo góc dưới (Trang chủ / Tài khoản).
+/// Có thể cấu hình ảnh nền mờ (`backgroundImageUrl`): ảnh được blur + phủ
+/// gradient xanh nên chữ/icon trắng luôn đọc được. Không cấu hình ⇒ gradient như cũ.
 class GradientHeader extends StatelessWidget {
-  const GradientHeader({super.key, required this.child, this.padding = const EdgeInsets.fromLTRB(20, 16, 20, 44)});
+  const GradientHeader({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.fromLTRB(20, 16, 20, 44),
+    this.backgroundImageUrl,
+    this.blurSigma = 6,
+    this.overlayOpacity = 0.55,
+  });
   final Widget child;
   final EdgeInsets padding;
 
+  /// URL ảnh nền do admin cấu hình. Rỗng/null ⇒ giữ nền gradient xanh.
+  final String? backgroundImageUrl;
+
+  /// Độ mờ của ảnh nền (sigma của Gaussian blur).
+  final double blurSigma;
+
+  /// Độ đậm lớp phủ gradient xanh lên ảnh (0–1) — càng cao chữ càng rõ.
+  final double overlayOpacity;
+
+  static const _radius = BorderRadius.vertical(bottom: Radius.circular(28));
+
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
+    final content = Padding(
       padding: padding,
-      decoration: const BoxDecoration(
-        gradient: AppGradients.header,
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(28)),
-      ),
       child: SafeArea(bottom: false, child: DefaultTextStyle(style: AppTheme.manrope(color: Colors.white), child: child)),
+    );
+    final url = backgroundImageUrl ?? '';
+    if (url.isEmpty) {
+      return Container(
+        width: double.infinity,
+        decoration: const BoxDecoration(gradient: AppGradients.header, borderRadius: _radius),
+        child: content,
+      );
+    }
+    // Kẹp biên tại chỗ dùng: giá trị lạ từ API không được làm crash assertion của Flutter.
+    final sigma = blurSigma.clamp(0.0, 30.0);
+    final alpha = overlayOpacity.clamp(0.0, 1.0);
+    return ClipRRect(
+      borderRadius: _radius,
+      child: Container(
+        width: double.infinity,
+        // Gradient nằm dưới ảnh: ảnh lỗi/đang tải vẫn ra nền xanh, không nhấp nháy trắng.
+        decoration: const BoxDecoration(gradient: AppGradients.header),
+        child: Stack(
+          fit: StackFit.passthrough,
+          children: [
+            Positioned.fill(
+              child: ImageFiltered(
+                imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.decal),
+                child: CachedNetworkImage(
+                  imageUrl: url,
+                  fit: BoxFit.cover,
+                  placeholder: (_, __) => const SizedBox.shrink(),
+                  errorWidget: (_, __, ___) => const SizedBox.shrink(),
+                ),
+              ),
+            ),
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      const Color(0xFF1259A6).withValues(alpha: alpha),
+                      const Color(0xFF0E4380).withValues(alpha: alpha),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            content,
+          ],
+        ),
+      ),
     );
   }
 }

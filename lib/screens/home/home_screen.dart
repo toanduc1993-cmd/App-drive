@@ -42,6 +42,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _suggest = ref.read(memberApiProvider).catalogProducts(limit: 8);
   }
 
+  /// Vị trí do admin chọn: banner làm ẢNH NỀN MỜ ở đầu trang (bt.member.banner.position).
+  static const _headerPosition = 'home_header';
+
+  static bool _isHeader(Map<String, dynamic> b) => (b['position'] ?? '').toString() == _headerPosition;
+
+  /// Banner nền header — bản ghi đầu tiên (API đã sắp theo sort_order giảm dần).
+  /// Admin không cấu hình ⇒ null ⇒ header giữ nguyên nền gradient xanh.
+  Map<String, dynamic>? get _headerBanner {
+    for (final b in _banners) {
+      if (_isHeader(b)) return b;
+    }
+    return null;
+  }
+
+  /// Banner cho băng carousel giữa trang — loại bỏ banner đã dùng làm nền header.
+  List<Map<String, dynamic>> get _carouselBanners => _banners.where((b) => !_isHeader(b)).toList();
+
   Future<void> _loadBanners() async {
     try {
       final b = await ref.read(memberApiProvider).banners();
@@ -93,13 +110,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final profile = ref.watch(sessionProvider).profile;
     final name = profile?.customerName.isNotEmpty == true ? profile!.customerName : (profile?.name ?? 'Thành viên');
     final region = ref.watch(regionProvider).current;
+    final headerBg = _headerBanner;
+    final carousel = _carouselBanners;
 
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
       children: [
-        // Header
+        // Header — nền là ảnh banner mờ nếu admin có cấu hình, không thì gradient xanh.
         GradientHeader(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 46),
+          backgroundImageUrl: (headerBg?['image_url'] ?? '').toString(),
+          // Độ mờ / độ phủ do admin chỉnh; backend đã kẹp biên, thiếu field thì dùng mặc định.
+          blurSigma: (headerBg?['blur_sigma'] as num?)?.toDouble() ?? 6,
+          overlayOpacity: ((headerBg?['overlay_opacity'] as num?)?.toDouble() ?? 55) / 100,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -188,8 +211,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ),
         // Banner do admin cấu hình; chưa có banner thì rơi về khối ưu đãi tĩnh (trang chủ
         // không bao giờ trống khoảng này).
-        if (_banners.isNotEmpty)
-          BannerCarousel(banners: _banners, onTap: _openBanner)
+        if (carousel.isNotEmpty)
+          BannerCarousel(banners: carousel, onTap: _openBanner)
         else
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
