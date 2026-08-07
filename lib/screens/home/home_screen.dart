@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/product.dart';
+import '../../providers/banner_provider.dart';
 import '../../providers/providers.dart';
 import '../../providers/region_provider.dart';
 import '../../providers/session_provider.dart';
@@ -32,40 +33,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   num? _debt;
   num? _points;
   Future<List<Product>>? _suggest;
-  List<Map<String, dynamic>> _banners = const [];
 
   @override
   void initState() {
     super.initState();
     _loadStats();
-    _loadBanners();
     _suggest = ref.read(memberApiProvider).catalogProducts(limit: 8);
-  }
-
-  /// Vị trí do admin chọn: banner làm ẢNH NỀN MỜ ở đầu trang (bt.member.banner.position).
-  static const _headerPosition = 'home_header';
-
-  static bool _isHeader(Map<String, dynamic> b) => (b['position'] ?? '').toString() == _headerPosition;
-
-  /// Banner nền header — bản ghi đầu tiên (API đã sắp theo sort_order giảm dần).
-  /// Admin không cấu hình ⇒ null ⇒ header giữ nguyên nền gradient xanh.
-  Map<String, dynamic>? get _headerBanner {
-    for (final b in _banners) {
-      if (_isHeader(b)) return b;
-    }
-    return null;
-  }
-
-  /// Banner cho băng carousel giữa trang — loại bỏ banner đã dùng làm nền header.
-  List<Map<String, dynamic>> get _carouselBanners => _banners.where((b) => !_isHeader(b)).toList();
-
-  Future<void> _loadBanners() async {
-    try {
-      final b = await ref.read(memberApiProvider).banners();
-      if (mounted) setState(() => _banners = b);
-    } catch (_) {
-      // Không có banner / lỗi mạng → trang chủ vẫn chạy, chỉ ẩn khối banner.
-    }
   }
 
   /// Điều hướng theo cấu hình banner (link_type: post | product | url | none).
@@ -110,8 +83,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final profile = ref.watch(sessionProvider).profile;
     final name = profile?.customerName.isNotEmpty == true ? profile!.customerName : (profile?.name ?? 'Thành viên');
     final region = ref.watch(regionProvider).current;
-    final headerBg = _headerBanner;
-    final carousel = _carouselBanners;
+    final headerBg = ref.watch(headerBannerProvider);
+    final carousel = ref.watch(carouselBannersProvider);
 
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
@@ -119,10 +92,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         // Header — nền là ảnh banner mờ nếu admin có cấu hình, không thì gradient xanh.
         GradientHeader(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 46),
-          backgroundImageUrl: (headerBg?['image_url'] ?? '').toString(),
-          // Độ mờ / độ phủ do admin chỉnh; backend đã kẹp biên, thiếu field thì dùng mặc định.
-          blurSigma: (headerBg?['blur_sigma'] as num?)?.toDouble() ?? 6,
-          overlayOpacity: ((headerBg?['overlay_opacity'] as num?)?.toDouble() ?? 55) / 100,
+          backgroundImageUrl: headerBg?.imageUrl,
+          blurSigma: headerBg?.blurSigma,
+          overlayOpacity: headerBg?.overlayOpacity,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

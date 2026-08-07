@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config/app_config.dart';
+import '../../providers/banner_provider.dart';
 import '../../providers/providers.dart';
 import '../../providers/region_provider.dart';
 import '../../providers/session_provider.dart';
@@ -82,6 +83,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
   Widget build(BuildContext context) {
     final profile = ref.watch(sessionProvider).profile;
     final region = ref.watch(regionProvider).current;
+    final headerBg = ref.watch(headerBannerProvider); // ảnh nền dùng chung với Trang chủ
     final name = profile?.customerName.isNotEmpty == true ? profile!.customerName : (profile?.name ?? 'Thành viên');
     final sub = [profile?.customerCode, profile?.group?.label].where((e) => e != null && e.isNotEmpty).join(' · ');
 
@@ -92,6 +94,9 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
         children: [
           GradientHeader(
             padding: const EdgeInsets.fromLTRB(20, 14, 20, 44),
+            backgroundImageUrl: headerBg?.imageUrl,
+            blurSigma: headerBg?.blurSigma,
+            overlayOpacity: headerBg?.overlayOpacity,
             child: Row(
               children: [
                 Container(

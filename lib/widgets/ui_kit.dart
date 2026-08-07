@@ -42,8 +42,8 @@ class GradientHeader extends StatelessWidget {
     required this.child,
     this.padding = const EdgeInsets.fromLTRB(20, 16, 20, 44),
     this.backgroundImageUrl,
-    this.blurSigma = 6,
-    this.overlayOpacity = 0.55,
+    this.blurSigma,
+    this.overlayOpacity,
   });
   final Widget child;
   final EdgeInsets padding;
@@ -51,11 +51,14 @@ class GradientHeader extends StatelessWidget {
   /// URL ảnh nền do admin cấu hình. Rỗng/null ⇒ giữ nền gradient xanh.
   final String? backgroundImageUrl;
 
-  /// Độ mờ của ảnh nền (sigma của Gaussian blur).
-  final double blurSigma;
+  /// Độ mờ của ảnh nền (sigma của Gaussian blur). null ⇒ [_defaultBlur].
+  final double? blurSigma;
 
-  /// Độ đậm lớp phủ gradient xanh lên ảnh (0–1) — càng cao chữ càng rõ.
-  final double overlayOpacity;
+  /// Độ đậm lớp phủ gradient xanh lên ảnh (0–1) — càng cao chữ càng rõ. null ⇒ [_defaultOverlay].
+  final double? overlayOpacity;
+
+  static const _defaultBlur = 6.0;
+  static const _defaultOverlay = 0.55;
 
   static const _radius = BorderRadius.vertical(bottom: Radius.circular(28));
 
@@ -74,8 +77,8 @@ class GradientHeader extends StatelessWidget {
       );
     }
     // Kẹp biên tại chỗ dùng: giá trị lạ từ API không được làm crash assertion của Flutter.
-    final sigma = blurSigma.clamp(0.0, 30.0);
-    final alpha = overlayOpacity.clamp(0.0, 1.0);
+    final sigma = (blurSigma ?? _defaultBlur).clamp(0.0, 30.0);
+    final alpha = (overlayOpacity ?? _defaultOverlay).clamp(0.0, 1.0);
     return ClipRRect(
       borderRadius: _radius,
       child: Container(
