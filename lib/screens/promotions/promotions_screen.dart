@@ -8,15 +8,7 @@ import '../../widgets/error_view.dart';
 import '../../widgets/ui_kit.dart';
 import 'post_detail_screen.dart';
 
-/// Dữ liệu màn khuyến mãi: bài viết (admin soạn) + chương trình KM đang hiệu lực.
-class _PromoData {
-  const _PromoData({required this.posts, required this.promos});
-  final List<Map<String, dynamic>> posts;
-  final List<Map<String, dynamic>> promos;
-  bool get isEmpty => posts.isEmpty && promos.isEmpty;
-}
-
-/// PRM-01 — Chương trình khuyến mãi đang áp dụng.
+/// PRM-01 — Bài viết khuyến mãi do admin soạn.
 class PromotionsScreen extends ConsumerStatefulWidget {
   const PromotionsScreen({super.key});
 
@@ -25,22 +17,13 @@ class PromotionsScreen extends ConsumerStatefulWidget {
 }
 
 class _PromotionsScreenState extends ConsumerState<PromotionsScreen> {
-  late Future<_PromoData> _future;
+  late Future<List<Map<String, dynamic>>> _future;
 
-  /// Gộp 2 nguồn: BÀI VIẾT khuyến mại (admin soạn, có ảnh/nội dung) + CHƯƠNG TRÌNH KM
-  /// đang hiệu lực từ sale_promo. Một nguồn lỗi không làm mất nguồn kia.
-  Future<_PromoData> _load() async {
-    final api = ref.read(memberApiProvider);
-    List<Map<String, dynamic>> posts = const [];
-    List<Map<String, dynamic>> promos = const [];
-    try {
-      // Màn này chỉ hiện bài KHUYẾN MÃI; tin tức/hướng dẫn dùng loại khác.
-      posts = await api.posts(category: 'promotion');
-    } catch (_) {}
-    try {
-      promos = await api.promotions();
-    } catch (_) {}
-    return _PromoData(posts: posts, promos: promos);
+  /// Chỉ lấy BÀI VIẾT khuyến mại (admin soạn, có ảnh/nội dung).
+  /// Không hiện chương trình KM từ sale_promo.
+  Future<List<Map<String, dynamic>>> _load() {
+    // Màn này chỉ hiện bài KHUYẾN MÃI; tin tức/hướng dẫn dùng loại khác.
+    return ref.read(memberApiProvider).posts(category: 'promotion');
   }
 
   @override
@@ -65,26 +48,25 @@ class _PromotionsScreenState extends ConsumerState<PromotionsScreen> {
           Expanded(
             child: RefreshIndicator(
               onRefresh: _refresh,
-              child: FutureBuilder<_PromoData>(
+              child: FutureBuilder<List<Map<String, dynamic>>>(
                 future: _future,
                 builder: (context, snap) {
                   if (snap.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
                   if (snap.hasError) return ErrorView(message: '${snap.error}', onRetry: _refresh);
-                  final data = snap.data;
-                  if (data == null || data.isEmpty) {
+                  final posts = snap.data;
+                  if (posts == null || posts.isEmpty) {
                     return ListView(children: [
                       const SizedBox(height: 120),
                       Icon(Icons.local_offer_outlined, size: 64, color: Colors.grey.shade400),
                       const SizedBox(height: 12),
-                      Center(child: Text('Chưa có chương trình khuyến mãi', style: AppTheme.manrope(color: AppColors.muted))),
+                      Center(child: Text('Chưa có bài viết khuyến mãi', style: AppTheme.manrope(color: AppColors.muted))),
                     ]);
                   }
                   return ListView(
                     padding: const EdgeInsets.all(16),
                     children: [
                       // Bài viết do admin soạn — có ảnh, mở ra đọc chi tiết.
-                      for (final p in data.posts) ...[_postTile(p), const SizedBox(height: 12)],
-                      for (final p in data.promos) ...[_tile(p), const SizedBox(height: 12)],
+                      for (final p in posts) ...[_postTile(p), const SizedBox(height: 12)],
                     ],
                   );
                 },
@@ -146,45 +128,5 @@ class _PromotionsScreenState extends ConsumerState<PromotionsScreen> {
         ],
       ),
     );
-  }
-
-  Widget _tile(Map<String, dynamic> p) {
-    final name = (p['name'] ?? p['title'] ?? 'Chương trình khuyến mãi').toString();
-    final desc = (p['notes'] ?? p['description'] ?? p['note'] ?? '').toString();
-    final from = (p['effective_date'] ?? p['from_date'] ?? '').toString();
-    final to = (p['expires_date'] ?? p['to_date'] ?? '').toString();
-    return AppCard(
-      radius: 18,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const IconTile(icon: Icons.local_offer_rounded, color: AppColors.red, bg: AppColors.tintRed, size: 48, iconSize: 24),
-          const SizedBox(width: 13),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(name, style: AppTheme.manrope(size: 16, weight: FontWeight.w700, height: 1.3)),
-                if (desc.isNotEmpty) ...[const SizedBox(height: 4), Text(desc, style: AppTheme.manrope(size: 14, color: AppColors.secondary, height: 1.35))],
-                if (from.isNotEmpty || to.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text('Hiệu lực: ${_d(from)}${to.isNotEmpty ? ' → ${_d(to)}' : ''}', style: AppTheme.manrope(size: 12.5, color: AppColors.muted)),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  String _d(String iso) {
-    if (iso.isEmpty) return '';
-    try {
-      final d = DateTime.parse(iso).toLocal();
-      return '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
-    } catch (_) {
-      return iso;
-    }
   }
 }
