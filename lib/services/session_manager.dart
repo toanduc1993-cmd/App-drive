@@ -13,11 +13,14 @@ abstract final class SessionManager {
 
   static void markLoggedIn() => _forcingLogout = false;
 
+  /// Phiên của tài khoản đang dùng hết hạn: xoá token (giữ hồ sơ → "cần đăng nhập lại") rồi về
+  /// đăng nhập, điền sẵn tên tài khoản. Tài khoản khác đã lưu không bị ảnh hưởng.
   static Future<void> forceLogout({String? reason}) async {
     if (_forcingLogout) return;
     _forcingLogout = true;
-    await TokenStorage.clearTokens();
-    _goToLogin();
+    final active = await TokenStorage.activeUsername();
+    if (active != null) await TokenStorage.clearTokens(active);
+    _goToLogin(active);
     messengerKey.currentState
       ?..clearSnackBars()
       ..showSnackBar(SnackBar(
@@ -27,11 +30,11 @@ abstract final class SessionManager {
       ));
   }
 
-  static void _goToLogin() {
+  static void _goToLogin(String? username) {
     final nav = navigatorKey.currentState;
     if (nav == null) return;
     nav.pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
+      MaterialPageRoute(builder: (_) => LoginScreen(initialUsername: username)),
       (route) => false,
     );
   }

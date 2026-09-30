@@ -47,8 +47,9 @@ class EnvBadge extends ConsumerWidget {
       ),
     );
     if (selected == null || selected == AppConfig.instance.environment) return;
+    // Gỡ mọi tài khoản TRƯỚC khi đổi host: huỷ phiên trên máy chủ cũ, token không dùng được ở môi trường mới.
+    await ref.read(sessionProvider.notifier).logoutAll();
     await AppConfig.switchEnvironment(selected);
-    await ref.read(sessionProvider.notifier).logout();
     if (!context.mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const LoginScreen()),

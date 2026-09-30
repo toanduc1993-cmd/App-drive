@@ -1,13 +1,16 @@
-name: btnet_member
-description: "BTNET Member — App đặt hàng B2B cho thành viên kênh phân phối."
+name: xeca_driver
+description: "XECA Tài xế — app tài xế luồng giao nhận XECA Kho vận (BTCOM → Sao Nghệ → VNPOST)."
 publish_to: 'none'
-version: 0.1.2+11
+version: 1.0.0+1
 
 environment:
   sdk: ^3.9.0
 
 dependencies:
   flutter:
+    sdk: flutter
+  # Bộ chọn ngày/giờ tiếng Việt (SDK Flutter, không phải package ngoài)
+  flutter_localizations:
     sdk: flutter
 
   cupertino_icons: ^1.0.8
@@ -20,26 +23,31 @@ dependencies:
   shared_preferences: ^2.2.0
   flutter_secure_storage: ^10.3.1
 
-  # Auth
-  local_auth: ^3.0.1
+  # Nhận diện thiết bị (ctx.device của mỗi mốc bước, refresh token theo thiết bị)
   device_info_plus: ^11.0.0
 
-  # Ảnh sản phẩm (BRD §4.3)
-  cached_network_image: ^3.3.1
+  # Xem ảnh mốc bước phóng to
   photo_view: ^0.15.0
+
+  # Chụp ảnh bằng chứng (b7, b9, b19) — đã dùng trong shipperapp. (SPEC app tài xế §2 — chờ duyệt)
+  image_picker: ^1.1.2
+  # Toạ độ tại điểm nhận/bàn giao/giao hàng (geofence b8/b11, bắt buộc b18). (SPEC §2 — chờ duyệt)
+  geolocator: ^13.0.1
 
   intl: ^0.20.2
 
-  # Gọi hotline / mở Zalo OA (BRD §4.12)
+  # Mở bản đồ tới điểm lấy/giao, gọi người liên hệ
   url_launcher: ^6.3.0
 
   # UI theo prototype: Manrope (body) + Sora (tiêu đề/giá)
   google_fonts: ^6.2.1
   package_info_plus: ^9.0.1
-  flutter_html: ^3.0.0
 
-  # Push notification (FCM) — HOÃN tới khi có Firebase project (ADR §3.7):
-  # firebase_core, firebase_messaging thêm ở slice sau khi có service account.
+  # Push notification (FCM) — SPEC app §4.7, duyệt 2026-09-29. Cấu hình Firebase qua --dart-define,
+  # không commit google-services.json / GoogleService-Info.plist.
+  firebase_core: ^4.15.0
+  firebase_messaging: ^16.7.0
+  path_provider: ^2.1.6
 
 dev_dependencies:
   flutter_test:

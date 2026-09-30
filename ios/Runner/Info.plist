@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>BTNET Member</string>
+	<string>XECA Tài xế</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -15,7 +15,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>btnet_member</string>
+	<string>xeca_driver</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -67,8 +67,10 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<!-- Face ID: local_auth (mở khóa sinh trắc học). BẮT BUỘC, thiếu → app crash khi gọi Face ID. -->
-	<key>NSFaceIDUsageDescription</key>
-	<string>Dùng Face ID để mở khóa nhanh và bảo vệ tài khoản của bạn.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Chụp ảnh lô hàng, biên bản và phiếu giao làm bằng chứng bàn giao.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Ghi vị trí tại điểm nhận, bàn giao và giao hàng theo quy trình giao nhận.</string>
 	<!-- url_launcher: canLaunchUrl cần khai báo scheme hệ thống (tel). Zalo OA mở bằng https nên không cần. -->
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
@@ -89,5 +91,10 @@
 			</dict>
 		</dict>
 	</dict>
+	<!-- Thông báo đẩy FCM (SPEC app §4.7). Còn phải bật capability Push Notifications trong Xcode. -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
 </dict>
 </plist>

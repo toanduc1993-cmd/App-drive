@@ -3,8 +3,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 enum Environment { dev, staging, prod }
 
-/// Cấu hình môi trường App Member. API dùng **v2** (`/api/v2`, envelope
-/// `{data, error, meta}`). Release khoá cứng prod (không lối lọt lab).
+/// Cấu hình môi trường app tài xế XECA Kho vận. API **v2** (`/api/v2`, envelope `{data, error, meta}`).
+/// Release khoá cứng prod (không lối lọt lab). URL từng môi trường truyền lúc build bằng
+/// `--dart-define=PROD_BASE_URL=... / STAGING_BASE_URL=... / DEV_BASE_URL=...`.
 class AppConfig {
   final String baseUrl;
   final Environment environment;
@@ -17,17 +18,18 @@ class AppConfig {
   AppConfig._({required this.baseUrl, required this.environment});
 
   static void init({required Environment env}) {
-    const devBaseUrl = String.fromEnvironment(
-      'DEV_BASE_URL',
-      defaultValue: 'http://lilog1.lab.liberico.com.vn/api/v2',
-    );
+    // Mặc định LAB = máy dev chạy XECA Kho vận cổng 3413, nhìn từ emulator Android (10.0.2.2).
+    // STAGING/PROD: domain dự kiến — ĐỔI bằng --dart-define khi có domain chính thức.
+    const devBaseUrl = String.fromEnvironment('DEV_BASE_URL', defaultValue: 'http://10.0.2.2:3413/api/v2');
+    const stagingBaseUrl = String.fromEnvironment('STAGING_BASE_URL', defaultValue: 'https://khovan-staging.xeca.vn/api/v2');
+    const prodBaseUrl = String.fromEnvironment('PROD_BASE_URL', defaultValue: 'https://khovan.xeca.vn/api/v2');
     switch (env) {
       case Environment.dev:
         _instance = AppConfig._(baseUrl: devBaseUrl, environment: env);
       case Environment.staging:
-        _instance = AppConfig._(baseUrl: 'https://lilog-test.ipcoms.com.vn/api/v2', environment: env);
+        _instance = AppConfig._(baseUrl: stagingBaseUrl, environment: env);
       case Environment.prod:
-        _instance = AppConfig._(baseUrl: 'https://app.liberico.vn/api/v2', environment: env);
+        _instance = AppConfig._(baseUrl: prodBaseUrl, environment: env);
     }
   }
 
@@ -67,10 +69,14 @@ class AppConfig {
       };
 
   bool get canSwitchEnvironment => !kReleaseMode;
+
+  /// Nhiều tài khoản trên 1 máy (SPEC app tài xế §4.6): bật ở LAB/STAGING; PROD chỉ khi build
+  /// `--dart-define=MULTI_ACCOUNT=true`.
+  bool get multiAccountEnabled => !isProd || const bool.fromEnvironment('MULTI_ACCOUNT');
   bool get isDev => environment == Environment.dev;
   bool get isProd => environment == Environment.prod;
 
-  /// Host của backend đang kết nối (vd "lilog1.lab.liberico.com.vn").
+  /// Host của backend đang kết nối (vd "khovan.xeca.vn").
   /// Dùng để hiển thị ở bản KHÔNG phải production, tránh test nhầm môi trường.
   String get apiHost {
     try {
@@ -80,6 +86,6 @@ class AppConfig {
     }
   }
 
-  /// Nhãn ngắn cho badge môi trường, vd "LAB · lilog1.lab.liberico.com.vn".
+  /// Nhãn ngắn cho badge môi trường, vd "LAB · 10.0.2.2".
   String get environmentBadge => apiHost.isEmpty ? environmentLabel : '$environmentLabel · $apiHost';
 }

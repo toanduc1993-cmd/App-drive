@@ -1,0 +1,12 @@
+{
+  // Chạy theo môi trường — cùng file env với scripts/run.sh (SPEC app §4.7). Tạo env/<env>.json trước.
+  "version": "0.2.0",
+  "configurations": [
+    {"name": "XECA Tài xế — LAB", "request": "launch", "type": "dart", "program": "lib/main_dev.dart",
+     "toolArgs": ["--dart-define-from-file=env/lab.json"]},
+    {"name": "XECA Tài xế — STAGING", "request": "launch", "type": "dart", "program": "lib/main_staging.dart",
+     "toolArgs": ["--dart-define-from-file=env/staging.json"]},
+    {"name": "XECA Tài xế — PROD (release)", "request": "launch", "type": "dart", "program": "lib/main.dart",
+     "flutterMode": "release", "toolArgs": ["--dart-define-from-file=env/prod.json"]}
+  ]
+}

@@ -50,3 +50,9 @@ app.*.map.json
 
 # Kotlin compiler sessions (rác build)
 android/.kotlin/
+
+# Cấu hình môi trường / Firebase — KHÔNG commit (SPEC app §4.7). Mẫu: env/example.json
+env/*.json
+!env/example.json
+google-services.json
+GoogleService-Info.plist

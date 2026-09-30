@@ -1,6 +1,5 @@
 import 'dart:ui' as ui;
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
@@ -91,11 +90,10 @@ class GradientHeader extends StatelessWidget {
             Positioned.fill(
               child: ImageFiltered(
                 imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.decal),
-                child: CachedNetworkImage(
-                  imageUrl: url,
+                child: Image.network(
+                  url,
                   fit: BoxFit.cover,
-                  placeholder: (_, __) => const SizedBox.shrink(),
-                  errorWidget: (_, __, ___) => const SizedBox.shrink(),
+                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                 ),
               ),
             ),
@@ -243,43 +241,5 @@ class QtyStepper extends StatelessWidget {
   Widget _btn(IconData i, VoidCallback onTap) => InkWell(
         onTap: onTap,
         child: SizedBox(width: 38, height: 38, child: Icon(i, size: 18, color: AppColors.ink)),
-      );
-}
-
-/// Ảnh sản phẩm vuông (bo tròn) + placeholder pastel khi thiếu ảnh.
-class ProductThumb extends StatelessWidget {
-  const ProductThumb({super.key, required this.url, required this.fallbackText, this.size = 88});
-  final String? url;
-  final String fallbackText;
-  final double size;
-  @override
-  Widget build(BuildContext context) {
-    return ClipRRect(borderRadius: BorderRadius.circular(14), child: SizedBox(width: size, height: size, child: _inner(context)));
-  }
-
-  Widget _inner(BuildContext context) {
-    if (url == null || url!.isEmpty) return _ph();
-    // CachedNetworkImage: cache đĩa → mở lại app không tải lại ảnh danh mục.
-    // memCacheWidth: giải nén ĐÚNG cỡ ô hiển thị thay vì full 1200px — ô 88px chỉ tốn ~1/200 RAM.
-    // KHÔNG đặt maxWidthDiskCache: cache đĩa dùng chung theo URL, thu nhỏ ở đây sẽ làm
-    // gallery chi tiết SP nhận bản mờ.
-    final target = (size * MediaQuery.devicePixelRatioOf(context)).round();
-    return CachedNetworkImage(
-      imageUrl: url!,
-      fit: BoxFit.cover,
-      memCacheWidth: target,
-      memCacheHeight: target,
-      placeholder: (_, __) => _ph(),
-      errorWidget: (_, __, ___) => _ph(),
-    );
-  }
-
-  Widget _ph() => Container(
-        color: AppColors.tintBlue,
-        alignment: Alignment.center,
-        child: Text(
-          fallbackText.isNotEmpty ? fallbackText.substring(0, fallbackText.length.clamp(0, 2)).toUpperCase() : 'SP',
-          style: AppTheme.sora(size: size * 0.3, weight: FontWeight.w800, color: AppColors.brand),
-        ),
       );
 }

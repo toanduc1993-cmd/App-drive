@@ -1,28 +1,112 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../services/member_api.dart';
+import '../models/action_spec.dart';
+import '../models/models.dart';
+import '../services/api_client.dart';
+import '../services/offline_store.dart';
+import '../services/sync_queue.dart';
+import '../services/token_storage.dart';
+import '../services/xeca_api.dart';
+import 'session_provider.dart';
 
-/// Lớp gọi API dùng chung cho mọi controller/screen.
-final memberApiProvider = Provider<MemberApi>((ref) => const MemberApi());
+/// Lớp gọi API dùng chung.
+final xecaApiProvider = Provider<XecaApi>((ref) => const XecaApi());
 
-/// Bộ đếm để buộc màn "Đơn hàng" tải lại (tăng sau khi đặt đơn thành công).
-final ordersRefreshProvider = StateProvider<int>((ref) => 0);
-
-/// Tab đang mở của HomeShell (0 Trang chủ · 1 Danh mục · 2 Giỏ hàng · 3 Đơn hàng · 4 Tài khoản).
-/// Để màn PUSH bên trên shell (vd chi tiết đơn → "Đặt lại đơn") chuyển tab rồi pop về,
-/// thay vì push thêm một bản sao màn hình khác chồng lên.
-final homeTabProvider = StateProvider<int>((ref) => 0);
-
-/// Yêu cầu màn Giỏ hàng tick ĐÚNG các dòng này (key `product|unit`), bỏ tick phần còn lại.
-/// Dùng cho "Đặt lại đơn": giỏ có thể đang chứa SP khác, nhưng đặt lại thì chỉ đặt đơn cũ.
-/// null = không có yêu cầu. Giỏ tiêu thụ xong tự đặt lại null (yêu cầu dùng 1 lần).
-final cartFocusProvider = StateProvider<Set<String>?>((ref) => null);
-
-/// Index các tab — tránh rải số ma khắp code.
-class HomeTab {
-  static const home = 0;
-  static const catalog = 1;
-  static const cart = 2;
-  static const orders = 3;
-  static const account = 4;
+/// Tài khoản đang dùng (đã chuẩn hoá) — khoá của dữ liệu đã lưu và hàng đợi.
+String? _account(Ref ref) {
+  final u = ref.watch(activeAccountProvider);
+  return u == null ? null : TokenStorage.normalize(u);
 }
+
+/// "Việc của tôi" theo tab: 'active' | 'done'. Làm mới bằng ref.invalidate(jobsProvider).
+/// Theo dõi tài khoản đang dùng → chuyển tài khoản là tải lại, không giữ dữ liệu của tài khoản cũ.
+/// Ngoại tuyến → dữ liệu đã lưu (SPEC §4.8).
+final jobsProvider = FutureProvider.autoDispose.family<List<Job>, String>((ref, filter) async {
+  final account = _account(ref);
+  final api = ref.read(xecaApiProvider);
+  try {
+    final raw = await api.myJobsRaw(filter);
+    if (account != null) {
+      // Việc đang có thao tác chờ đồng bộ: giữ bản dự đoán thay cho bản server (chưa nhận thao tác).
+      final pending = SyncQueue.instance.pendingFor(account).map((i) => i.requestId).toSet();
+      final cached = pending.isEmpty ? null : await OfflineStore.loadJobs(account, filter);
+      final merged = [
+        for (final j in raw)
+          pending.contains(j['id']) ? (cached?.jobs.where((c) => c['id'] == j['id']).firstOrNull ?? j) : j,
+      ];
+      await OfflineStore.saveJobs(account, filter, merged);
+      if (filter == 'active') unawaited(_prefetch(api, account, merged));
+      return merged.map(Job.fromJson).toList();
+    }
+    return raw.map(Job.fromJson).toList();
+  } on ApiException catch (e) {
+    if (e.code != 'NETWORK' || account == null) rethrow;
+    final cached = await OfflineStore.loadJobs(account, filter);
+    if (cached == null) rethrow;
+    return cached.jobs.map(Job.fromJson).toList();
+  }
+});
+
+/// Tải sẵn chi tiết các việc đang làm để dùng khi ngoại tuyến (URD 8.1, tối đa 30).
+Future<void> _prefetch(XecaApi api, String account, List<Map<String, dynamic>> jobs) async {
+  for (final j in jobs.take(30)) {
+    final id = '${j['id']}';
+    if (SyncQueue.instance.pendingFor(account, id).isNotEmpty) continue;
+    try {
+      await OfflineStore.saveDetail(account, id, await api.detailRaw(id, as: account));
+    } on ApiException catch (e) {
+      debugPrint('prefetch $id bỏ qua: ${e.code}');
+      if (e.code == 'NETWORK') return;
+    }
+  }
+}
+
+/// Chi tiết 1 yêu cầu. Còn thao tác chờ đồng bộ → bản dự đoán đã lưu; ngoại tuyến → bản đã lưu.
+final detailProvider = FutureProvider.autoDispose.family<RequestDetail, String>((ref, id) async {
+  final account = _account(ref);
+  if (account != null && SyncQueue.instance.pendingFor(account, id).isNotEmpty) {
+    final cached = await OfflineStore.loadDetail(account, id);
+    if (cached != null) return RequestDetail.fromJson(cached.detail);
+  }
+  try {
+    final raw = await ref.read(xecaApiProvider).detailRaw(id);
+    if (account != null) await OfflineStore.saveDetail(account, id, raw);
+    return RequestDetail.fromJson(raw);
+  } on ApiException catch (e) {
+    if (e.code != 'NETWORK' || account == null) rethrow;
+    final cached = await OfflineStore.loadDetail(account, id);
+    if (cached == null) rethrow;
+    return RequestDetail.fromJson(cached.detail);
+  }
+});
+
+/// Thời điểm lưu danh sách (hiện "cập nhật lúc …" khi không có mạng).
+final jobsSavedAtProvider = FutureProvider.autoDispose.family<DateTime?, String>((ref, filter) async {
+  final account = _account(ref);
+  return account == null ? null : OfflineStore.savedAt(account, filter);
+});
+
+/// Gợi ý chuyển tài khoản (SPEC §4.6): tài khoản đã lưu khác đang có thao tác ở yêu cầu này.
+class SwitchSuggestion {
+  final String username;
+  final String actionTitle;
+  const SwitchSuggestion(this.username, this.actionTitle);
+}
+
+final switchSuggestionProvider = FutureProvider.autoDispose.family<SwitchSuggestion?, String>((ref, id) async {
+  final session = ref.watch(sessionProvider);
+  for (final a in session.others.where((a) => a.hasSession)) {
+    try {
+      final d = await ref.read(xecaApiProvider).detail(id, as: a.username);
+      final spec = d.driverActions.map((x) => actionSpecs[x]).whereType<ActionSpec>().where((s) => !s.danger).firstOrNull;
+      if (spec != null) return SwitchSuggestion(a.username, spec.title);
+    } on ApiException catch (e) {
+      // Tài khoản này không được giao yêu cầu (NOT_FOUND/FORBIDDEN) hoặc phiên hết hạn → thử tài khoản sau.
+      debugPrint('switchSuggestion: ${a.username} bỏ qua (${e.code})');
+    }
+  }
+  return null;
+});

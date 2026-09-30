@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-/// Design system BTNET Member — theo prototype.
+/// Design system app tài xế XECA (kế thừa bộ BTNET Member).
 /// Manrope (body) + Sora (tiêu đề/giá). Nền warm off-white, card bo tròn + shadow navy nhạt.
 class AppColors {
   static const brand = Color(0xFF1259A6); // xanh BTNET
@@ -51,14 +51,18 @@ class AppGradients {
   );
 }
 
-/// Style badge trạng thái đơn theo text (màu chữ + nền pastel).
+/// Style badge trạng thái yêu cầu vận chuyển theo text (màu chữ + nền pastel).
 ({Color fg, Color bg}) orderStatusStyle(String status) {
   final s = status.toLowerCase();
-  if (s.contains('hủy') || s.contains('huỷ')) return (fg: AppColors.red, bg: AppColors.tintRed);
-  if (s.contains('hoàn tất') || s.contains('hoàn thành')) return (fg: AppColors.green, bg: AppColors.tintGreen);
-  if (s.contains('giao')) return (fg: AppColors.amber, bg: AppColors.tintAmber);
-  if (s.contains('duyệt')) return (fg: AppColors.brand, bg: AppColors.tintBlue);
-  return (fg: AppColors.secondary, bg: AppColors.tintGrey); // mới / chờ
+  if (s.contains('hủy') || s.contains('huỷ') || s.contains('từ chối') || s.contains('trả về')) {
+    return (fg: AppColors.red, bg: AppColors.tintRed);
+  }
+  if (s.contains('hoàn tất') || s.contains('đã nhập kho') || s.contains('lưu biên bản')) {
+    return (fg: AppColors.green, bg: AppColors.tintGreen);
+  }
+  if (s.contains('đang') || s.contains('giao')) return (fg: AppColors.amber, bg: AppColors.tintAmber);
+  if (s.contains('chờ')) return (fg: AppColors.purple, bg: AppColors.tintPurple);
+  return (fg: AppColors.brand, bg: AppColors.tintBlue);
 }
 
 class AppTheme {

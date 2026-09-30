@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:btnet_member/config/app_config.dart';
-import 'package:btnet_member/widgets/env_badge.dart';
+import 'package:xeca_driver/config/app_config.dart';
+import 'package:xeca_driver/widgets/env_badge.dart';
 
 /// BUG UI: badge môi trường là OVERLAY (Stack + Positioned bottom) nên đè lên mọi thứ
 /// nằm sát đáy — nhãn bottom nav, tổng thanh toán ở màn xác nhận đơn.
@@ -36,7 +36,7 @@ void main() {
     testWidgets('hiện nhãn môi trường + host backend', (tester) async {
       await _pump(tester);
       expect(find.textContaining('LAB'), findsOneWidget);
-      expect(find.textContaining('lilog1.lab.liberico.com.vn'), findsOneWidget);
+      expect(find.textContaining('10.0.2.2'), findsOneWidget);
     });
 
     testWidgets('🔺 KHÔNG đè lên app: đáy app nằm TRÊN dải badge, không giao nhau', (tester) async {

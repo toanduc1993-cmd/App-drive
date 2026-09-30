@@ -3,9 +3,13 @@
          release lấy manifest này → thiếu ở đây = APK không vào mạng được. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Mở khóa sinh trắc học (local_auth). Plugin đã khai báo, thêm ở đây cho tường minh. -->
-    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <!-- Thông báo việc được giao (FCM, SPEC app §4.7) — Android 13+ phải xin quyền lúc chạy. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application
-        android:label="BTNET Member"
+        android:label="XECA Tài xế"
         android:name="${applicationName}"
         android:networkSecurityConfig="@xml/network_security_config"
         android:icon="@mipmap/ic_launcher">
@@ -31,6 +35,10 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- Kênh mặc định khi tin FCM không chỉ định kênh (kênh tạo trong MainActivity). -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="xeca_jobs" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
