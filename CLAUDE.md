@@ -1,0 +1,135 @@
+# CLAUDE.md — XECA Tài xế (app Flutter)
+
+App cho tài xế trong luồng XECA Kho vận. Clone từ `btnet-member-app`, đã bỏ phần member. Đọc trước:
+- `xeca-khovan/docs/xeca/spec/SPEC-xeca-driver-app-v1.md`: màn hình, form theo action, §4.6 đa tài khoản, §4.7 FCM, §4.8 ngoại tuyến;
+- `README.md`: môi trường, Firebase, cách thử.
+
+## Stack
+- Flutter 3.41 / Dart 3.9, Riverpod (`flutter_riverpod`).
+- `http` + API v2 của XECA (`/api/v2/<model>/<method>`, envelope `{data, error, meta}`, JWT + refresh token theo thiết bị).
+- `flutter_secure_storage` (token), `shared_preferences` (cache ngoại tuyến + hàng đợi), `path_provider` (ảnh chờ đồng bộ).
+- `image_picker`, `geolocator`, `firebase_core`, `firebase_messaging`, `url_launcher`, `photo_view`.
+- Test: `flutter_test`; mock HTTP bằng `package:http/testing.dart` (`ApiClient.client`), `FlutterSecureStorage.setMockInitialValues`, `SharedPreferences.setMockInitialValues`.
+
+## Cấu trúc
+- `lib/services/api_client.dart`:
+  - gọi API, refresh token đơn luồng theo tài khoản, timeout 10 giây (ảnh 30 giây);
+  - lỗi mạng gom về `ApiException('NETWORK')` và báo cho `NetMonitor`.
+- `lib/services/`:
+  - `token_storage.dart` (đa tài khoản);
+  - `sync_queue.dart` (hàng đợi thao tác), `offline_store.dart` (dữ liệu tải sẵn), `net_monitor.dart` (trạng thái mạng);
+  - `push_service.dart` (FCM), `xeca_api.dart`.
+- `lib/models/`:
+  - `action_spec.dart`: cấu hình form theo action + kiểm tra phía app + `buildInput`;
+  - `local_flow.dart`: dự đoán trạng thái khi ngoại tuyến, phân loại lỗi đồng bộ;
+  - `models.dart`.
+- `lib/providers/`: `session_provider.dart` (phiên, đa tài khoản), `providers.dart` (việc, chi tiết, có dự phòng ngoại tuyến).
+- `lib/screens/jobs/`: Việc của tôi, chi tiết, form thao tác.
+- `lib/widgets/`: `push_listener.dart`, `sync_host.dart` (băng mạng + đồng bộ), `account_switcher.dart`.
+
+## Quy ước
+- **Server quyết định nút:** chỉ hiện action trong `driver_actions` server trả về. App kiểm tra phía mình chỉ để báo sớm.
+- **Mọi thao tác đi qua `SyncQueue.submit`**, không gọi `act` trực tiếp:
+  - `op_id` sinh 1 lần mỗi lần mở form;
+  - gửi ngay kèm `expected_version`; gửi lại từ hàng đợi thì không kèm.
+- **Dữ liệu theo tài khoản:** cache và hàng đợi đều gắn username đã chuẩn hoá (`TokenStorage.normalize`).
+- **Provider dữ liệu** `watch(activeAccountProvider)` để chuyển tài khoản là tải lại.
+- **Dự đoán cục bộ:** thêm action tài xế mới thì cập nhật `driverFlow` + `statusText` trong `local_flow.dart` cho khớp server.
+- **Cấu hình:**
+  - URL / Firebase nằm trong `env/<env>.json` (gitignored, mẫu `env/example.json`);
+  - không commit `google-services.json` / `GoogleService-Info.plist`.
+
+## Lệnh
+```bash
+scripts/run.sh lab [-d <device>]          # chạy với env/lab.json (entry main_dev.dart)
+scripts/build.sh lab                      # APK debug; staging|prod: scripts/build.sh prod appbundle
+dart run tool/firebase_env.dart <env> <google-services.json> [GoogleService-Info.plist]
+flutter test && flutter analyze
+adb install -r build/app/outputs/flutter-apk/app-debug.apk
+```
+`flutter run` trần (không `--dart-define-from-file`) thì app chạy nhưng **tắt thông báo đẩy**.
+
+<!-- XECA-SHARED:BEGIN — khối này GIỐNG HỆT nhau ở 3 repo (xeca-khovan, xeca-driver-app, lilog1). Sửa thì sửa cả 3. -->
+## Hệ thống XECA Kho vận — 3 repo làm việc cùng nhau
+
+Luồng 20 bước (URD `xeca-khovan/docs/xeca/XECA_URD_QuyTrinh_PhoiHop_BTCOM_SaoNghe_XECA_20Buoc.docx`): BTCOM → Sao Nghệ → VNPOST.
+**Lilog BTCOM là chủ tồn kho / lô / phiếu kho** (ADR XK-0002). XECA chỉ thực thi vận chuyển + bàn giao, không có sổ tồn.
+
+| Repo | Đường dẫn | Nhánh làm việc | Remote | Vai trò |
+|---|---|---|---|---|
+| **XECA Kho vận** (server + web vận hành) | `/workspace/projects/xeca/iptech/xeca-khovan` | `feature/xk-001-bootstrap` | `upstream` = liberico-ai/btnet-core (nguồn clone Lilog) | Module `xeca-khovan`: state machine 20 bước, web vận hành, API cho app, thông báo, tờ khai b9. Cổng 3413 |
+| **App tài xế** (Flutter) | `/workspace/projects/xeca/iptech/xeca-driver-app` | `feature/xeca-driver-v1` | `origin` = liberico-ai/xeca-khovan-driver · `upstream` = liberico-ai/btnet-member-app | Tài xế XECA (b6–b8) + tài xế Sao Nghệ (b4, b9–b11, b17–b19); đa tài khoản, FCM, ngoại tuyến |
+| **Lilog BTCOM** | `/workspace/projects/ai/lilog1` | `feature/xeca-integration` | `lilog` = gitlab ipcoms-tech/liberico-logistics | Module `integ-xeca`: BTCOM tạo yêu cầu (b1, b14), nhận sự kiện XECA → ship/receive phiếu kho. Cổng 3407 |
+
+**Ai làm bước nào:**
+- b1, b14 — BTCOM trên **Lilog**, menu Vận chuyển → XECA → *Tạo yêu cầu XECA*;
+- b3, b5, b12, b15, b16, b20 — vận hành trên **web XECA**;
+- b4, b6–b11, b17–b19 — tài xế trên **app**;
+- b2, b13 — hệ thống.
+
+**Tích hợp (ADR XK-0003 — chỉ REST + queue, không query DB của nhau):**
+- **Lilog → XECA:**
+  - `POST {XECA}/api/v2/kv.request/ingest` qua Service Provider `xecakv` (class `xeca-khovan`) của Lilog;
+  - worker `xeca-push` đẩy khi vận đơn carrier `xeca` chuyển Sẵn sàng / Huỷ.
+- **XECA → Lilog:**
+  - `POST {Lilog}/integ/xeca/:provider/events` (Bearer = `webhookToken` của provider `xecakv`);
+  - bên XECA gửi qua provider `xeca-lilog-btcom` (`mode: log|http`; **mode `log` chỉ ghi log**);
+  - outbox gửi tuần tự theo `seq`, retry 10 lần, sweeper 2 phút.
+- **Sự kiện:** accepted, rejected, picked_up (b7 → ship), handed_over, handover_refused, stocked_in (b12 → receive), shipped (b17 → ship đúng lô), delivered (b18, giao thiếu → phiếu nhập trả nháp), returned, completed, lot_change.proposed.
+- **Handler Lilog** chạy dưới `svc-xeca`; inbox `xeca_event_inbox` (processing/done/failed + error). Lỗi hiện ở *Vận chuyển → XECA → Vận đơn gửi XECA*.
+
+**Tài liệu (tất cả trong `xeca-khovan/docs/xeca/`):**
+- ADR XK-0001..0005;
+- `spec/SPEC-xeca-khovan-v1.md` (server; §6.1 FCM, §6.2 nhắc lại, §6.3 ngoại tuyến, §6.4 tờ khai);
+- `spec/SPEC-xeca-driver-app-v1.md` (app; §4.6 đa tài khoản, §4.7 FCM, §4.8 ngoại tuyến);
+- `spec/SPEC-lilog-btcom-tich-hop.md` (Lilog; §7 màn Tạo yêu cầu XECA);
+- `plans/PLAN-lilog-btcom-tich-hop-xeca.md`, `NCKT_XECA_KhoVan_Clone_Lilog.md`.
+
+**Môi trường dev — ĐỌC TRƯỚC KHI CHẠY LỆNH GHI:**
+- **DB dev là DB DÙNG CHUNG trên máy chủ từ xa** (`db.lab.liberico.com.vn:15432`): XECA → `xeca_kv`, Lilog → `lilog1`.
+  - Cả hai được cố định trong `config/dev.js` (gitignored) của từng repo.
+  - **Không chạy script xoá/sửa dữ liệu, test tích hợp, hay `setup.js db --init/--drop` lên đó khi chưa được người dùng đồng ý.**
+  - Sự cố 29/09/2026: `it_flow` chạy nhầm lên `xeca_kv` và xoá dữ liệu thật.
+- Test tích hợp XECA chỉ trên DB `*_test` cục bộ: docker `xk-pg` (127.0.0.1:5442, user `xk`), `xk-redis` (6392).
+  - Chọn config bằng `SA_CONFIG=<file config trỏ xeca_khovan_test>` + `XK_PG_DB=xeca_khovan_test`.
+  - `it_flow.js` tự từ chối nếu DB thực kết nối không phải `*_test`.
+- **Nhiều server cùng máy:**
+  - Redis pub/sub **không tách theo số DB**: server test phải dùng Redis riêng, nếu không sẽ nhận nhầm sự kiện của server dev.
+  - Cookie tách theo host chứ không theo cổng: XECA dùng cookie phiên `xk.sid`.
+- **Firebase** (thông báo app):
+  - project test `xeca-khovan-driver-uat` cho LAB/STAGING; production phải là project riêng;
+  - server: service account dán vào provider `xeca-fcm` (`mode: fcm`);
+  - app: `env/<env>.json` (gitignored), sinh bằng `dart run tool/firebase_env.dart`.
+- **Tài khoản dev:**
+  - XECA: `admin`, `lilog` (tích hợp), `taixe.xeca` (tài xế XECA), `taixe.sn01` (tài xế Sao Nghệ);
+  - Lilog: `admin1`, `svc-xeca` (dịch vụ).
+  - Script test có thể ký JWT bằng `config.security.secret` của môi trường dev.
+- **Điện thoại test:** Pixel 3 qua `adb`, package `vn.xeca.khovan.driver`.
+
+**Quy tắc chung:**
+- Spec trước khi code: ghi vào SPEC tương ứng rồi mới làm.
+- Chỉ commit khi được yêu cầu, **không thêm Co-Authored-By**, chỉ push khi được yêu cầu.
+- Không thêm dependency khi chưa được duyệt.
+- **Đã duyệt:** firebase-admin; firebase_core, firebase_messaging, path_provider, image_picker, geolocator.
+- **Trong `lilog1` có file không thuộc XECA** (vd `all_sold_products.txt`, `docs/plans/PLAN-bao-cao-doanh-thu-tong-kenh.md`): không commit, không sửa.
+
+**Bẫy đã gặp:**
+- Lilog `tp.order` lọc theo chủ hàng của người dùng: vận đơn thiếu `owner` thì `svc-xeca` không thấy. Lilog giờ chặn gửi vận đơn như vậy.
+- `ship` / `receive` / `_update_status` của Lilog tự commit riêng, không gộp transaction được. Handler có `preflight()` + inbox để xử lý tiếp khi gửi lại.
+- Trang Pug của Lilog phải **tự nạp** `/vendors/vue-element/element.min.js` (+ `chalk.css`) và `/themes/metronic/app/components.js` mới dùng được `el-select` / `model-search`.
+  - Chọn sản phẩm dùng `model-search` (tìm theo từ khoá, limit 25), **không** dùng `model-select` (tải cả danh mục).
+- Mảng khai báo inline trong template (vd `:domains="[...]"`) tạo mảng mới mỗi lần render → watcher chạy lại → render lặp. Dùng computed.
+- `tp.order.is_cod` bắt buộc khi ghi (không tự lấy default).
+- Pug không nội suy `#{}` trong attribute.
+- Cột DATE bị parse thành nửa đêm giờ máy (lệch UTC): dùng `lib/dates.js`.
+- Mẫu in (`res_printable`, Aspose): chuỗi toàn chữ số bị đổi thành số, mất số 0 đầu → ô MST/CCCD/SĐT dùng `format: '{}'`.
+- `setup.js db --sync` **xoá cột** không còn trong model: luôn `--dryrun` trước trên DB có dữ liệu.
+
+**Việc còn mở (30/09/2026):**
+- Sao Nghệ xem tồn kho: cấp tài khoản Lilog chỉ xem (khuyên) hoặc làm màn đọc qua REST trên XECA — chờ người dùng chọn.
+- Provider mode `log` đang báo "đã gửi": đề xuất trạng thái `logged` + cảnh báo.
+- 13 test chết trong `xeca-khovan/modules/api/test/test_api_handlers.js`: hàm đã bị upstream xoá.
+- Firebase production, iOS (APNs, GoogleService-Info.plist).
+- Arch Lead xác nhận bảng `kv_device`, `kv_notice`.
+- PR cho cả 3 nhánh. Hiện chỉ nhánh app đã push lên `origin`.
+<!-- XECA-SHARED:END -->
