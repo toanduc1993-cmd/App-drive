@@ -63,7 +63,7 @@ void main() {
           {'lines': [{'request_line': 'l1', 'qty': 9, 'reason': 'Móp 1'}]}, at: DateTime(2026, 9, 30, 8));
       final d = RequestDetail.fromJson(after);
       expect(d.job.status, 'handed_over');
-      expect(d.job.statusText, 'Sao Nghệ đã nhận tại bến');
+      expect(d.job.statusText, 'Đối tác đã nhận tại bến');
       expect(d.driverActions, ['start_transit']);
       expect(d.qtyAtStep(9), {'l1': 9});
       expect(detailJson()['request']['status'], 'awaiting_handover', reason: 'không sửa bản gốc');

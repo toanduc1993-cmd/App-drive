@@ -19,14 +19,15 @@ void main() {
 
   testWidgets('Thẻ việc hiện mã, chặng, trạng thái và nút việc cần làm', (tester) async {
     final job = Job.fromJson({
-      'id': 'r1', 'code': 'KV1-260929-00007', 'leg': 1, 'status': 'confirmed', 'status_text': 'Sao Nghệ đã xác nhận',
-      'pickup': {'name': 'Kho tổng BTCOM'}, 'drop_point': {'name': 'Kho Sao Nghệ'}, 'requested_date': '2026-09-30',
+      'id': 'r1', 'code': 'KV1-260929-00007', 'leg': 1, 'status': 'confirmed', 'status_text': 'Đối tác đã xác nhận',
+      'pickup': {'name': 'Kho tổng BTCOM'}, 'drop_point': {'name': 'Kho Văn Minh'}, 'requested_date': '2026-09-30',
+      'hub': {'code': 'VM_HUB', 'name': 'Kho Văn Minh', 'partner': 'Văn Minh'},
       'actions': ['schedule'], 'my_roles': ['drv_sn'],
     });
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: JobCard(job: job))));
     expect(find.text('KV1-260929-00007'), findsOneWidget);
-    expect(find.textContaining('Kho tổng → Kho Sao Nghệ'), findsOneWidget);
-    expect(find.text('Sao Nghệ đã xác nhận'), findsOneWidget);
+    expect(find.textContaining('Kho tổng → Văn Minh'), findsOneWidget, reason: 'nhãn chặng theo tên đối tác (ADR XK-0006)');
+    expect(find.text('Đối tác đã xác nhận'), findsOneWidget);
     expect(find.text('Cần làm: Chốt lịch nhận hàng tại bến'), findsOneWidget);
   });
 

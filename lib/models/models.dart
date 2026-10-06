@@ -8,14 +8,14 @@ class Me {
   final int? partyId;
   final bool isDriver;
   final bool isOps;
-  /// 'xeca' (tài xế XECA chặng Hà Nội) và/hoặc '3pl' (tài xế Sao Nghệ).
+  /// 'xeca' (tài xế XECA chặng Hà Nội) và/hoặc '3pl' (tài xế đối tác).
   final List<String> driverTypes;
   const Me({required this.username, required this.name, this.partyId, this.isDriver = false, this.isOps = false,
       this.driverTypes = const []});
 
   String get driverTypeLabel => [
         if (driverTypes.contains('xeca')) 'Tài xế XECA',
-        if (driverTypes.contains('3pl')) 'Tài xế Sao Nghệ',
+        if (driverTypes.contains('3pl')) 'Tài xế đối tác',
       ].join(' · ');
 
   factory Me.fromJson(Map j) => Me(
@@ -63,11 +63,14 @@ class Job {
   final List<String> actions;
   final List<String> myRoles;
   final num? totalWeight;
+  /// Kho trung chuyển của đối tác (ADR XK-0006): tên đối tác + tên kho, để hiện "Kho tổng → Văn Minh".
+  final String? hubPartner;
+  final String? hubName;
 
   const Job({
     required this.id, required this.code, required this.leg, required this.status, required this.statusText,
     required this.pickup, required this.drop, this.requestedDate, this.pickupTime, this.hnArriveTime,
-    this.actions = const [], this.myRoles = const [], this.totalWeight,
+    this.actions = const [], this.myRoles = const [], this.totalWeight, this.hubPartner, this.hubName,
   });
 
   factory Job.fromJson(Map j) => Job(
@@ -84,9 +87,15 @@ class Job {
         actions: (j['actions'] as List? ?? const []).map((e) => '$e').toList(),
         myRoles: (j['my_roles'] as List? ?? j['roles'] as List? ?? const []).map((e) => '$e').toList(),
         totalWeight: _num(j['total_weight']),
+        // my_jobs: hub = {code, name, partner}; chi tiết: hub là id, thông tin ở hub_info.
+        hubPartner: _hub(j)?['partner']?.toString(),
+        hubName: _hub(j)?['name']?.toString(),
       );
 
-  String get legLabel => leg == 1 ? 'Kho tổng → Kho Sao Nghệ' : 'Kho Sao Nghệ → Bưu điện';
+  static Map? _hub(Map j) => j['hub'] is Map ? j['hub'] as Map : (j['hub_info'] is Map ? j['hub_info'] as Map : null);
+
+  String get _hubLabel => (hubPartner ?? '').isNotEmpty ? hubPartner! : 'Kho trung chuyển';
+  String get legLabel => leg == 1 ? 'Kho tổng → $_hubLabel' : '$_hubLabel → Bưu điện';
 }
 
 class ReqLine {
@@ -175,6 +184,7 @@ class RequestDetail {
   factory RequestDetail.fromJson(Map j) {
     final req = Map<String, dynamic>.from(j['request'] as Map);
     req['roles'] = j['roles'];
+    if (j['hub'] is Map) req['hub_info'] = j['hub'];
     final meta = req['meta'] is Map ? req['meta'] as Map : const {};
     final handover = meta['handover'] is Map ? meta['handover'] as Map : const {};
     return RequestDetail(

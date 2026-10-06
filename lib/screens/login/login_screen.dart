@@ -84,7 +84,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               const SizedBox(height: 16),
               Center(child: Text('XECA Tài xế', style: AppTheme.sora(size: 26, weight: FontWeight.w800))),
               Center(
-                child: Text('Giao nhận BTCOM · Sao Nghệ · Bưu điện',
+                child: Text('Giao nhận BTCOM · Kho trung chuyển · Bưu điện',
                     style: AppTheme.manrope(size: 15, color: AppColors.secondary)),
               ),
               const SizedBox(height: 32),

@@ -58,7 +58,7 @@ Luồng 20 bước (URD `xeca-khovan/docs/xeca/XECA_URD_QuyTrinh_PhoiHop_BTCOM_S
 | Repo | Đường dẫn | Nhánh làm việc | Remote | Vai trò |
 |---|---|---|---|---|
 | **XECA Kho vận** (server + web vận hành) | `/workspace/projects/xeca/iptech/xeca-khovan` | `feature/xk-001-bootstrap` | `upstream` = liberico-ai/btnet-core (nguồn clone Lilog) | Module `xeca-khovan`: state machine 20 bước, web vận hành, API cho app, thông báo, tờ khai b9. Cổng 3413 |
-| **App tài xế** (Flutter) | `/workspace/projects/xeca/iptech/xeca-driver-app` | `feature/xeca-driver-v1` | `origin` = liberico-ai/xeca-khovan-driver · `upstream` = liberico-ai/btnet-member-app | Tài xế XECA (b6–b8) + tài xế Sao Nghệ (b4, b9–b11, b17–b19); đa tài khoản, FCM, ngoại tuyến |
+| **App tài xế** (Flutter) | `/workspace/projects/xeca/iptech/xeca-driver-app` | `feature/xeca-driver-v1` | `origin` = liberico-ai/xeca-khovan-driver · `upstream` = liberico-ai/btnet-member-app | Tài xế XECA (b6–b8) + tài xế đối tác ở kho trung chuyển (b4, b9–b11, b17–b19); đa tài khoản, FCM, ngoại tuyến |
 | **Lilog BTCOM** | `/workspace/projects/ai/lilog1` | `feature/xeca-integration` | `lilog` = gitlab ipcoms-tech/liberico-logistics | Module `integ-xeca`: BTCOM tạo yêu cầu (b1, b14), nhận sự kiện XECA → ship/receive phiếu kho. Cổng 3407 |
 
 **Ai làm bước nào:**
@@ -78,8 +78,14 @@ Luồng 20 bước (URD `xeca-khovan/docs/xeca/XECA_URD_QuyTrinh_PhoiHop_BTCOM_S
 - **Sự kiện:** accepted, rejected, picked_up (b7 → ship), handed_over, handover_refused, stocked_in (b12 → receive), shipped (b17 → ship đúng lô), delivered (b18, giao thiếu → phiếu nhập trả nháp), returned, completed, lot_change.proposed.
 - **Handler Lilog** chạy dưới `svc-xeca`; inbox `xeca_event_inbox` (processing/done/failed + error). Lỗi hiện ở *Vận chuyển → XECA → Vận đơn gửi XECA*.
 
+**Kho trung chuyển — hub (ADR XK-0006):**
+- "Kho Sao Nghệ" không còn cố định: mỗi hub thuộc một **đối tác** (Sao Nghệ, Văn Minh…). Chặng 1 = kho nguồn → hub, chặng 2 = hub → Bưu điện.
+- Lilog: bảng `xeca_hub` (kho, vị trí nhận b12, đối tác), màn *Vận chuyển → XECA → Kho trung chuyển*. Payload gửi XECA có `hub` (bắt buộc).
+- XECA: bảng `kv_hub` (điểm bàn giao, geofence, bên nhận / nhà xe / tuyến cho tờ khai), menu *Kho trung chuyển*. Ingest tự upsert mã, tên, đối tác, địa chỉ, toạ độ.
+- **Không fallback về setting** (`integ.xeca.sn_*`, `xeca-khovan.geo.*`, `tokhai.receiver/carrier` đã bỏ). Nhãn giao diện dùng "đối tác" / "kho trung chuyển"; vai trò "XECA - Tài xế đối tác".
+
 **Tài liệu (tất cả trong `xeca-khovan/docs/xeca/`):**
-- ADR XK-0001..0005;
+- ADR XK-0001..0006;
 - `spec/SPEC-xeca-khovan-v1.md` (server; §6.1 FCM, §6.2 nhắc lại, §6.3 ngoại tuyến, §6.4 tờ khai);
 - `spec/SPEC-xeca-driver-app-v1.md` (app; §4.6 đa tài khoản, §4.7 FCM, §4.8 ngoại tuyến);
 - `spec/SPEC-lilog-btcom-tich-hop.md` (Lilog; §7 màn Tạo yêu cầu XECA);
@@ -101,7 +107,7 @@ Luồng 20 bước (URD `xeca-khovan/docs/xeca/XECA_URD_QuyTrinh_PhoiHop_BTCOM_S
   - server: service account dán vào provider `xeca-fcm` (`mode: fcm`);
   - app: `env/<env>.json` (gitignored), sinh bằng `dart run tool/firebase_env.dart`.
 - **Tài khoản dev:**
-  - XECA: `admin`, `lilog` (tích hợp), `taixe.xeca` (tài xế XECA), `taixe.sn01` (tài xế Sao Nghệ);
+  - XECA: `admin`, `lilog` (tích hợp), `taixe.xeca` (tài xế XECA), `taixe.sn01` (tài xế đối tác Sao Nghệ);
   - Lilog: `admin1`, `svc-xeca` (dịch vụ).
   - Script test có thể ký JWT bằng `config.security.secret` của môi trường dev.
 - **Điện thoại test:** Pixel 3 qua `adb`, package `vn.xeca.khovan.driver`.
@@ -126,7 +132,7 @@ Luồng 20 bước (URD `xeca-khovan/docs/xeca/XECA_URD_QuyTrinh_PhoiHop_BTCOM_S
 - `setup.js db --sync` **xoá cột** không còn trong model: luôn `--dryrun` trước trên DB có dữ liệu.
 
 **Việc còn mở (30/09/2026):**
-- Sao Nghệ xem tồn kho: cấp tài khoản Lilog chỉ xem (khuyên) hoặc làm màn đọc qua REST trên XECA — chờ người dùng chọn.
+- Đối tác (Sao Nghệ…) xem tồn kho: cấp tài khoản Lilog chỉ xem (khuyên) hoặc làm màn đọc qua REST trên XECA — chờ người dùng chọn.
 - Provider mode `log` đang báo "đã gửi": đề xuất trạng thái `logged` + cảnh báo.
 - 13 test chết trong `xeca-khovan/modules/api/test/test_api_handlers.js`: hàm đã bị upstream xoá.
 - Firebase production, iOS (APNs, GoogleService-Info.plist).

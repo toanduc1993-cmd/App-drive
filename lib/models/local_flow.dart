@@ -19,11 +19,11 @@ const driverFlow = <String, ({String to, List<String> next})>{
 
 /// Khớp STATUS_TEXT của server (modules/xeca-khovan/lib/state-machine.js).
 const statusText = <String, String>{
-  'waiting_confirm': 'Chờ Sao Nghệ xác nhận', 'confirmed': 'Sao Nghệ đã xác nhận', 'rejected': 'Sao Nghệ từ chối',
+  'waiting_confirm': 'Chờ đối tác xác nhận', 'confirmed': 'Đối tác đã xác nhận', 'rejected': 'Đối tác từ chối',
   'scheduled': 'Đã có lịch nhận', 'hn_assigned': 'Đã phân công tài xế XECA', 'hn_accepted': 'Tài xế XECA đã nhận việc',
-  'picked_up': 'Đang chuyển ra bến', 'awaiting_handover': 'Chờ Sao Nghệ nhận tại bến', 'handed_over': 'Sao Nghệ đã nhận tại bến',
-  'handover_refused': 'Từ chối nhận tại bến', 'in_transit': 'Đang về kho Sao Nghệ', 'awaiting_stock_in': 'Chờ nhập kho',
-  'closed': 'Đã nhập kho Sao Nghệ', 'assigned': 'Đã gán tài xế giao', 'shipped': 'Đã xuất kho – đang giao',
+  'picked_up': 'Đang chuyển ra bến', 'awaiting_handover': 'Chờ đối tác nhận tại bến', 'handed_over': 'Đối tác đã nhận tại bến',
+  'handover_refused': 'Từ chối nhận tại bến', 'in_transit': 'Đang về kho trung chuyển', 'awaiting_stock_in': 'Chờ nhập kho',
+  'closed': 'Đã nhập kho trung chuyển', 'assigned': 'Đã gán tài xế giao', 'shipped': 'Đã xuất kho – đang giao',
   'delivered': 'Đã giao – chờ biên bản', 'returned': 'Trả về kho', 'completed': 'Hoàn tất', 'archived': 'Đã lưu biên bản',
   'cancelled': 'Đã huỷ',
 };

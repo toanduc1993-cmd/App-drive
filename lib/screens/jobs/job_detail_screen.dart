@@ -149,7 +149,7 @@ class _HandoverCode extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AppCard(
         child: Column(children: [
-          Text('Mã bàn giao — đọc cho tài xế Sao Nghệ', style: AppTheme.manrope(size: 13, color: AppColors.secondary)),
+          Text('Mã bàn giao — đọc cho tài xế đối tác', style: AppTheme.manrope(size: 13, color: AppColors.secondary)),
           const SizedBox(height: 6),
           Text(code, style: AppTheme.sora(size: 40, color: AppColors.brand).copyWith(letterSpacing: 8)),
         ]),

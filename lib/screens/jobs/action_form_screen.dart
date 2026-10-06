@@ -196,7 +196,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
             const SizedBox(height: 16),
             AppCard(
               child: Column(children: [
-                Text('Mã bàn giao — đọc cho tài xế Sao Nghệ', style: AppTheme.manrope(size: 13, color: AppColors.secondary)),
+                Text('Mã bàn giao — đọc cho tài xế đối tác', style: AppTheme.manrope(size: 13, color: AppColors.secondary)),
                 const SizedBox(height: 4),
                 Text(_s.generatedHandoverCode!, style: AppTheme.sora(size: 34, color: AppColors.brand).copyWith(letterSpacing: 8)),
               ]),

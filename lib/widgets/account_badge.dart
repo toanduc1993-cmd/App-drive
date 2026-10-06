@@ -4,10 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/session_provider.dart';
 import '../theme/app_theme.dart';
 
-/// Màu + nhãn theo loại tài xế (SPEC app tài xế §4.6): XECA xanh, Sao Nghệ cam.
+/// Màu + nhãn theo loại tài xế (SPEC app tài xế §4.6): XECA xanh, đối tác trung chuyển cam.
 ({String label, Color fg, Color bg}) driverTypeStyle(String type) => switch (type) {
       'xeca' => (label: 'XECA', fg: AppColors.brand, bg: AppColors.tintBlue),
-      '3pl' => (label: 'Sao Nghệ', fg: const Color(0xFFC2570C), bg: AppColors.tintAmber),
+      '3pl' => (label: 'Đối tác', fg: const Color(0xFFC2570C), bg: AppColors.tintAmber),
       _ => (label: type, fg: AppColors.secondary, bg: AppColors.tintGrey),
     };
 

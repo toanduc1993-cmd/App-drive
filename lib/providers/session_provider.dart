@@ -107,7 +107,7 @@ class SessionController extends StateNotifier<SessionState> {
       await ApiClient.logout(key);
       await TokenStorage.clearTokens(key);
       throw ApiException('NOT_DRIVER',
-          'Tài khoản chưa được cấp vai trò tài xế ("XECA - Tài xế XECA" hoặc "XECA - Tài xế Sao Nghệ")');
+          'Tài khoản chưa được cấp vai trò tài xế ("XECA - Tài xế XECA" hoặc "XECA - Tài xế đối tác")');
     }
     final profile = _profileOf(me);
     await TokenStorage.moveTokens(key, profile.username);
