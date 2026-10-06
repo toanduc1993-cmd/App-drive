@@ -60,9 +60,9 @@ flutter_launcher_icons:
   ios: true
   image_path: "assets/icon/logo.png"
   remove_alpha_ios: true
-  # Nền adaptive PHẢI cùng màu nền icon: dấu hiệu là vòng tròn XANH trên nền sáng —
-  # để nền xanh (#1259A6 như trước) thì viền ngoài vòng tròn chìm hẳn vào nền.
-  adaptive_icon_background: "#EDF2F8"
+  # Icon "XC" + "driver" trắng trên nền xanh (font Montserrat ExtraBold/SemiBold).
+  # Nền adaptive cùng màu nền icon (logo_fg.png chỉ có chữ, nền trong suốt).
+  adaptive_icon_background: "#1259A6"
   adaptive_icon_foreground: "assets/icon/logo_fg.png"
 
 flutter:
