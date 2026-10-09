@@ -21,7 +21,7 @@ class AppConfig {
     // Mặc định LAB = máy dev chạy XECA Kho vận cổng 3413, nhìn từ emulator Android (10.0.2.2).
     // STAGING/PROD: domain dự kiến — ĐỔI bằng --dart-define khi có domain chính thức.
     const devBaseUrl = String.fromEnvironment('DEV_BASE_URL', defaultValue: 'http://10.0.2.2:3413/api/v2');
-    const stagingBaseUrl = String.fromEnvironment('STAGING_BASE_URL', defaultValue: 'https://khovan-staging.xeca.vn/api/v2');
+    const stagingBaseUrl = String.fromEnvironment('STAGING_BASE_URL', defaultValue: 'https://xeca-khovan.lab.liberico.com.vn/api/v2');
     const prodBaseUrl = String.fromEnvironment('PROD_BASE_URL', defaultValue: 'https://khovan.xeca.vn/api/v2');
     switch (env) {
       case Environment.dev:
