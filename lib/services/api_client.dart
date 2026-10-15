@@ -68,6 +68,8 @@ String viMessage(String code, String rawMessage) {
       return 'Không kết nối được máy chủ (mạng yếu hoặc ngoại tuyến)';
     case 'WAITING_COUNTERPART':
       return 'Chờ tài xế XECA đồng bộ yêu cầu bàn giao';
+    case 'WAITING_SOURCE':
+      return 'Kho BTCOM chưa xuất kho xong (bước 7) — chờ vận hành xử lý, app sẽ tự gửi lại';
   }
   if (m.contains('invalid credential') || m.contains('unauthenticated')) {
     return 'Sai tên đăng nhập hoặc mật khẩu';

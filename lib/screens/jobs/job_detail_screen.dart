@@ -79,7 +79,7 @@ class _PendingSync extends ConsumerWidget {
             decoration: BoxDecoration(color: AppColors.tintAmber, borderRadius: BorderRadius.circular(12)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               for (final i in items)
-                Text('Chờ đồng bộ: ${i.title}${i.state == 'waiting' ? ' — chờ tài xế XECA đồng bộ b8' : ''}',
+                Text('Chờ đồng bộ: ${i.title}${i.state == 'waiting' ? ' — ${i.error ?? 'chờ đồng bộ'}' : ''}',
                     style: AppTheme.manrope(size: 13.5, weight: FontWeight.w700, color: AppColors.inkSoft)),
             ]),
           ),

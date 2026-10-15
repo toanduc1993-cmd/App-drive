@@ -88,7 +88,8 @@ const _businessErrors = {
 };
 
 QueueOutcome classifyError(String code) {
-  if (code == 'WAITING_COUNTERPART') return QueueOutcome.waiting;
+  // WAITING_SOURCE: Lilog chưa xuất kho xong ở b7 (SPEC XECA §3.1) — giữ, gửi lại sau như WAITING_COUNTERPART.
+  if (code == 'WAITING_COUNTERPART' || code == 'WAITING_SOURCE') return QueueOutcome.waiting;
   if (_businessErrors.contains(code)) return QueueOutcome.rejected;
   return QueueOutcome.retry;
 }

@@ -79,6 +79,7 @@ void main() {
       expect(classifyError('NETWORK'), QueueOutcome.retry);
       expect(classifyError('REFRESH_TEMP'), QueueOutcome.retry);
       expect(classifyError('WAITING_COUNTERPART'), QueueOutcome.waiting);
+      expect(classifyError('WAITING_SOURCE'), QueueOutcome.waiting);
       expect(classifyError('INVALID_TRANSITION'), QueueOutcome.rejected);
       expect(classifyError('VALIDATION'), QueueOutcome.rejected);
     });
