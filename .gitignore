@@ -55,4 +55,6 @@ android/.kotlin/
 env/*.json
 !env/example.json
 google-services.json
+# Service account Firebase (khoá server) — không bao giờ để trong repo app
+*firebase-adminsdk*.json
 GoogleService-Info.plist

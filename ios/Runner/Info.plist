@@ -71,6 +71,8 @@
 	<string>Chụp ảnh lô hàng, biên bản và phiếu giao làm bằng chứng bàn giao.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Ghi vị trí tại điểm nhận, bàn giao và giao hàng theo quy trình giao nhận.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Ghi vị trí tại điểm nhận, bàn giao và giao hàng theo quy trình giao nhận.</string>
 	<!-- url_launcher: canLaunchUrl cần khai báo scheme hệ thống (tel). Zalo OA mở bằng https nên không cần. -->
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
