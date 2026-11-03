@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../config/app_config.dart';
+
 /// Hồ sơ 1 tài khoản đã lưu trên máy (SPEC app tài xế §4.6). KHÔNG chứa mật khẩu.
 class SavedAccount {
   final String username;
@@ -40,9 +42,10 @@ class AccountTokens {
 /// Mọi hàm ghi token nhận tên tài khoản tường minh → làm mới token luôn ghi đúng chủ sở hữu.
 class TokenStorage {
   static const int maxAccounts = 5;
-  static const String _accountsKey = 'accounts_v1';
-  static const String _activeKey = 'active_account';
-  static const String _tokPrefix = 'tok:';
+  // Theo môi trường (AppConfig.ns): tài khoản LAB và production không dùng chung token.
+  static String get _accountsKey => AppConfig.instance.ns('accounts_v1');
+  static String get _activeKey => AppConfig.instance.ns('active_account');
+  static String get _tokPrefix => AppConfig.instance.ns('tok:');
   // Khoá của bản 1 tài khoản trước đây.
   static const List<String> _legacyKeys = ['access_token', 'refresh_token', 'token_exp'];
 

@@ -2,31 +2,51 @@ import 'action_spec.dart';
 
 /// Luồng thao tác của tài xế — dùng để DỰ ĐOÁN trạng thái khi thao tác đang chờ đồng bộ (SPEC app §4.8),
 /// để tài xế làm tiếp được khi ngoại tuyến (vd b9 → b10 → b11). Server vẫn là nơi quyết định.
-const driverFlow = <String, ({String to, List<String> next})>{
+/// [to] null: thao tác không đổi trạng thái (báo chênh lệch, xác nhận biên bản, nhận phiếu, không giao được);
+/// [next] null: giữ danh sách thao tác đang có.
+const driverFlow = <String, ({String? to, List<String>? next})>{
   'schedule': (to: 'scheduled', next: []),
-  'accept_hn': (to: 'hn_accepted', next: ['pick_up']),
+  'accept_hn': (to: 'hn_accepted', next: ['pick_up', 'report_pickup_diff']),
   'decline_hn': (to: 'scheduled', next: []),
   'pick_up': (to: 'picked_up', next: ['request_handover']),
+  // Chờ thủ kho nhập lại phần chênh và in tờ khai mới — chưa nhận hàng được cho tới khi tải lại chi tiết.
+  'report_pickup_diff': (to: null, next: []),
   'request_handover': (to: 'awaiting_handover', next: []),
   'receive_handover': (to: 'handed_over', next: ['start_transit']),
+  'confirm_diff_report': (to: null, next: null),
   'refuse_handover': (to: 'handover_refused', next: []),
   'start_transit': (to: 'in_transit', next: ['request_stock_in']),
   'request_stock_in': (to: 'awaiting_stock_in', next: []),
-  'ship': (to: 'shipped', next: ['deliver']),
+  'receive_px': (to: null, next: ['ship']),
+  'ship': (to: 'shipped', next: ['deliver', 'delivery_failed']),
   'deliver': (to: 'delivered', next: ['complete']),
+  'delivery_failed': (to: null, next: null),
   'complete': (to: 'completed', next: []),
 };
 
-/// Khớp STATUS_TEXT của server (modules/xeca-khovan/lib/state-machine.js).
-const statusText = <String, String>{
-  'waiting_confirm': 'Chờ đối tác xác nhận', 'confirmed': 'Đối tác đã xác nhận', 'rejected': 'Đối tác từ chối',
+/// Khớp STATUS_TEXT_TPL của server (modules/xeca-khovan/lib/state-machine.js); {p} = đối tác của kho trung chuyển.
+const statusTextTpl = <String, String>{
+  'waiting_confirm': 'Chờ {p} xác nhận', 'confirmed': '{p} đã xác nhận', 'rejected': '{p} từ chối',
   'scheduled': 'Đã có lịch nhận', 'hn_assigned': 'Đã phân công tài xế XECA', 'hn_accepted': 'Tài xế XECA đã nhận việc',
-  'picked_up': 'Đang chuyển ra bến', 'awaiting_handover': 'Chờ đối tác nhận tại bến', 'handed_over': 'Đối tác đã nhận tại bến',
-  'handover_refused': 'Từ chối nhận tại bến', 'in_transit': 'Đang về kho trung chuyển', 'awaiting_stock_in': 'Chờ nhập kho',
-  'closed': 'Đã nhập kho trung chuyển', 'assigned': 'Đã gán tài xế giao', 'shipped': 'Đã xuất kho – đang giao',
-  'delivered': 'Đã giao – chờ biên bản', 'returned': 'Trả về kho', 'completed': 'Hoàn tất', 'archived': 'Đã lưu biên bản',
+  'picked_up': 'Đang chuyển ra bến', 'awaiting_handover': 'Chờ {p} nhận tại bến', 'handed_over': '{p} đã nhận tại bến',
+  'handover_refused': 'Từ chối nhận tại bến', 'in_transit': 'Đang về kho {p}', 'awaiting_stock_in': 'Chờ nhập kho',
+  'closed': 'Đã nhập kho {p}', 'assigned': 'Đã gán tài xế giao', 'shipped': 'Đã xuất kho – đang giao',
+  'delivered': 'Đã giao – chờ biên bản', 'returned': 'Trả về kho', 'completed': 'Hoàn tất', 'archived': 'Đã nhận 02 liên',
   'cancelled': 'Đã huỷ',
 };
+
+String statusTextOf(String status, [String? partner]) {
+  final tpl = statusTextTpl[status];
+  if (tpl == null) return status;
+  final p = (partner ?? '').trim().isEmpty ? 'đối tác' : partner!.trim();
+  final t = tpl.replaceFirst('{p}', p);
+  return t[0].toUpperCase() + t.substring(1);
+}
+
+String? _partnerOf(Map<String, dynamic> m) {
+  final hub = m['hub'] is Map ? m['hub'] as Map : (m['hub_info'] is Map ? m['hub_info'] as Map : null);
+  return hub?['partner']?.toString();
+}
 
 /// Áp thao tác vừa xếp hàng lên JSON chi tiết đã lưu (bản sao mới): trạng thái, thao tác kế tiếp,
 /// mã bàn giao (b8) và mốc "chờ đồng bộ" mang số lượng (để form bước sau lấy đúng số tham chiếu).
@@ -36,21 +56,22 @@ Map<String, dynamic> applyLocally(Map<String, dynamic> detail, String action, Ma
   if (flow == null) return detail;
   final out = Map<String, dynamic>.from(detail);
   final req = Map<String, dynamic>.from(out['request'] as Map);
-  req['status'] = flow.to;
-  req['status_text'] = statusText[flow.to] ?? flow.to;
+  final to = flow.to ?? '${req['status']}';
+  req['status'] = to;
+  req['status_text'] = statusTextOf(to, _partnerOf(out));
   if (input['handover_code'] != null && action == 'request_handover') {
     final meta = Map<String, dynamic>.from((req['meta'] as Map?) ?? const {});
     meta['handover'] = {...?(meta['handover'] as Map?)?.cast<String, dynamic>(), 'code': input['handover_code']};
     req['meta'] = meta;
   }
   out['request'] = req;
-  out['driver_actions'] = flow.next;
+  if (flow.next != null) out['driver_actions'] = flow.next;
   out['checkpoints'] = [
     ...((out['checkpoints'] as List?) ?? const []),
     {
       'step': actionSpecs[action]?.step ?? 0,
       'action': action,
-      'to_status': flow.to,
+      'to_status': to,
       'actor': '(chờ đồng bộ)',
       'client_time': at.toUtc().toIso8601String(),
       'late_sync': false,
@@ -69,7 +90,8 @@ Map<String, dynamic> applyLocally(Map<String, dynamic> detail, String action, Ma
 Map<String, dynamic> applyToJob(Map<String, dynamic> job, String action) {
   final flow = driverFlow[action];
   if (flow == null) return job;
-  return {...job, 'status': flow.to, 'status_text': statusText[flow.to] ?? flow.to, 'actions': flow.next};
+  final to = flow.to ?? '${job['status']}';
+  return {...job, 'status': to, 'status_text': statusTextOf(to, _partnerOf(job)), if (flow.next != null) 'actions': flow.next};
 }
 
 /// Kết quả gửi 1 thao tác trong hàng đợi.
@@ -89,7 +111,8 @@ const _businessErrors = {
 
 QueueOutcome classifyError(String code) {
   // WAITING_SOURCE: Lilog chưa xuất kho xong ở b7 (SPEC XECA §3.1) — giữ, gửi lại sau như WAITING_COUNTERPART.
-  if (code == 'WAITING_COUNTERPART' || code == 'WAITING_SOURCE') return QueueOutcome.waiting;
+  // UPGRADE_REQUIRED: app cũ (YCBS-01 §12.3) — giữ thao tác, gửi lại sau khi cập nhật app.
+  if (code == 'WAITING_COUNTERPART' || code == 'WAITING_SOURCE' || code == 'UPGRADE_REQUIRED') return QueueOutcome.waiting;
   if (_businessErrors.contains(code)) return QueueOutcome.rejected;
   return QueueOutcome.retry;
 }

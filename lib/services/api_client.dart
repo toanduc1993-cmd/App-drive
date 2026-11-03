@@ -70,6 +70,10 @@ String viMessage(String code, String rawMessage) {
       return 'Chờ tài xế XECA đồng bộ yêu cầu bàn giao';
     case 'WAITING_SOURCE':
       return 'Kho BTCOM chưa xuất kho xong (bước 7) — chờ vận hành xử lý, app sẽ tự gửi lại';
+    case 'UPGRADE_REQUIRED':
+      return rawMessage == code ? 'Ứng dụng cần cập nhật lên bản mới' : rawMessage;
+    case 'CONFLICT':
+      return 'Trùng nghiệp vụ';
   }
   if (m.contains('invalid credential') || m.contains('unauthenticated')) {
     return 'Sai tên đăng nhập hoặc mật khẩu';

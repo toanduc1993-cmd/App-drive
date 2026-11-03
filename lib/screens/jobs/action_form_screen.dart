@@ -37,7 +37,6 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
 
   /// Sinh 1 lần cho mỗi lần mở form: bấm gửi lại (mạng chập chờn) không ghi mốc 2 lần.
   final String _opId = uuidV4();
-  final _clientTime = DateTime.now();
   bool _busy = false;
   bool _gpsBusy = false;
   int _uploading = 0;
@@ -65,8 +64,18 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
   /// Chụp → giữ bản sao trong thư mục app → thử tải lên. Không có mạng thì giữ ảnh trên máy,
   /// tải lên khi đồng bộ (SPEC app §4.8).
   Future<void> _takePhoto(String kind) async {
+    if (_s.photos.length >= PhotoService.maxPerAction) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Tối đa ${PhotoService.maxPerAction} ảnh mỗi thao tác — xoá bớt ảnh trước khi chụp thêm')));
+      return;
+    }
     final f = await PhotoService.capture();
     if (f == null || !mounted) return;
+    // Thời điểm + toạ độ lúc chụp (YCBS-01 §12.4): vị trí đã lấy khi mở form, lấy lại nếu chưa có.
+    final takenAt = DateTime.now();
+    if (_s.lat == null) await _locate();
+    if (!mounted) return;
+    final lat = _s.lat, lng = _s.lng;
     final kept = await SyncQueue.keepPhoto(f);
     if (!mounted) return;
     setState(() => _uploading++);
@@ -74,11 +83,11 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
       final urls = await ref.read(xecaApiProvider).upload([File(kept)]);
       await File(kept).delete();
       if (!mounted) return;
-      setState(() => _s.photos.addAll(urls.map((u) => Photo(u, kind))));
+      setState(() => _s.photos.addAll(urls.map((u) => Photo(u, kind, takenAt: takenAt, lat: lat, lng: lng))));
     } on ApiException catch (e) {
       if (!mounted) return;
       if (e.code == 'NETWORK') {
-        setState(() => _s.photos.add(Photo('', kind, localPath: kept)));
+        setState(() => _s.photos.add(Photo('', kind, localPath: kept, takenAt: takenAt, lat: lat, lng: lng)));
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Chưa có mạng — ảnh sẽ tải lên khi đồng bộ')));
       } else {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Tải ảnh lỗi: ${e.message}')));
@@ -130,10 +139,12 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
       _busy = true;
       _errors = const [];
     });
+    // Giờ và toạ độ lấy LÚC BẤM XÁC NHẬN (YCBS-01 §12.1), kể cả khi ngoại tuyến.
+    final clientTime = DateTime.now();
     try {
       final ctx = <String, dynamic>{
         'op_id': _opId,
-        'client_time': _clientTime.toUtc().toIso8601String(),
+        'client_time': clientTime.toUtc().toIso8601String(),
         'device': await DeviceInfoService.getDeviceId(),
         if (_s.lat != null) 'lat': _s.lat,
         if (_s.lng != null) 'lng': _s.lng,
@@ -144,8 +155,8 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
         QueueItem(
           id: _opId, account: account, requestId: widget.detail.job.id, requestCode: widget.detail.job.code,
           action: spec.name, title: spec.title, input: buildInput(spec, widget.detail, _s),
-          pendingPhotos: [for (final p in _s.photos.where((p) => p.isLocal)) {'path': p.localPath, 'kind': p.kind}],
-          ctx: ctx, createdAt: _clientTime,
+          pendingPhotos: [for (final p in _s.photos.where((p) => p.isLocal)) {'path': p.localPath, 'kind': p.kind, ...p.meta()}],
+          ctx: ctx, createdAt: clientTime,
         ),
         expectedVersion: widget.detail.version,
       );
@@ -192,13 +203,23 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
             const SizedBox(height: 8),
             AppCard(child: Text(spec.hint!, style: AppTheme.manrope(size: 14))),
           ],
-          if (_s.generatedHandoverCode != null) ...[
+          if (_docLabel(d) != null) ...[
+            const SizedBox(height: 12),
+            AppCard(
+              child: Row(children: [
+                const Icon(Icons.description_outlined, color: AppColors.brand),
+                const SizedBox(width: 8),
+                Expanded(child: Text(_docLabel(d)!, style: AppTheme.manrope(size: 15, weight: FontWeight.w700))),
+              ]),
+            ),
+          ],
+          if (_s.shownHandoverCode != null) ...[
             const SizedBox(height: 16),
             AppCard(
               child: Column(children: [
                 Text('Mã bàn giao — đọc cho tài xế đối tác', style: AppTheme.manrope(size: 13, color: AppColors.secondary)),
                 const SizedBox(height: 4),
-                Text(_s.generatedHandoverCode!, style: AppTheme.sora(size: 34, color: AppColors.brand).copyWith(letterSpacing: 8)),
+                Text(_s.shownHandoverCode!, style: AppTheme.sora(size: 34, color: AppColors.brand).copyWith(letterSpacing: 8)),
               ]),
             ),
           ],
@@ -253,18 +274,25 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
               onChanged: (v) => _s.handoverCode = v.trim(),
             ),
           ],
-          if (spec.vehiclePlate) ...[
+          if (spec.busTrip) ...[
             const SizedBox(height: 16),
             TextField(
-              textCapitalization: TextCapitalization.characters,
-              maxLength: 20,
+              maxLength: 50,
               decoration: const InputDecoration(
-                labelText: 'Biển số xe khách (in trên tờ khai gửi hàng)',
+                labelText: 'Chuyến xe khách (nếu đã biết)',
                 prefixIcon: Icon(Icons.directions_bus_outlined),
               ),
-              onChanged: (v) => _s.vehiclePlate = v,
+              onChanged: (v) => _s.busTrip = v,
             ),
           ],
+          if (spec.noSignature)
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _s.noSignature,
+              onChanged: (v) => setState(() => _s.noSignature = v == true),
+              title: const Text('Bên nhận không ký'),
+              controlAffinity: ListTileControlAffinity.leading,
+            ),
           if (spec.reason != Need.none) ...[
             const SizedBox(height: 16),
             TextField(
@@ -321,6 +349,19 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
         ),
       ),
     );
+  }
+
+  /// Số chứng từ để đối chiếu với bản giấy: tờ khai (b7, b9), phiếu xuất kho PX (b17).
+  String? _docLabel(RequestDetail d) {
+    if (spec.step == 7 || spec.name == 'receive_handover') {
+      final tk = d.doc('tokhai');
+      return tk == null ? (spec.name == 'pick_up' ? 'Chưa có tờ khai — chờ thủ kho in trên Lilog' : null) : 'Tờ khai số ${tk.no}';
+    }
+    if (spec.step == 17) {
+      final px = d.doc('px');
+      return px == null ? null : 'Phiếu xuất kho số ${px.no}';
+    }
+    return null;
   }
 
   Widget _lineRow(ReqLine l) {

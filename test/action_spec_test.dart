@@ -2,64 +2,140 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:xeca_driver/models/action_spec.dart';
 import 'package:xeca_driver/models/models.dart';
+import 'package:xeca_driver/services/upgrade_gate.dart';
+import 'package:xeca_driver/utils/sha256.dart';
 
-RequestDetail detail({List<Map> checkpoints = const []}) => RequestDetail.fromJson({
+RequestDetail detail({List<Map> checkpoints = const [], List<Map> documents = const [], Map? handover}) => RequestDetail.fromJson({
       'request': {'id': 'r1', 'code': 'KV1-1', 'leg': 1, 'status': 'hn_accepted', 'version': 5},
       'lines': [
-        {'id': 'l1', 'product_code': 'GAO25', 'product_name': 'Gạo', 'qty': 40},
+        {'id': 'l1', 'product_code': 'GAO25', 'product_name': 'Gạo', 'qty': 40, 'lot': 'A', 'expired_date': '2027-01-01'},
         {'id': 'l2', 'product_code': 'DAU', 'product_name': 'Dầu', 'qty': '10.000'},
       ],
       'checkpoints': checkpoints,
+      'documents': documents,
+      if (handover != null) 'handover': handover,
       'driver_actions': ['pick_up'],
     });
+const tokhai = {'kind': 'tokhai', 'no': 'TK-KV1-1', 'status': 'issued', 'step': 7};
 
 void main() {
   group('ActionSpec', () {
     test('có cấu hình cho mọi thao tác của tài xế ở 2 chặng', () {
-      for (final a in ['schedule', 'accept_hn', 'decline_hn', 'pick_up', 'request_handover', 'receive_handover',
-        'refuse_handover', 'start_transit', 'request_stock_in', 'ship', 'deliver', 'complete']) {
+      for (final a in ['schedule', 'accept_hn', 'decline_hn', 'pick_up', 'report_pickup_diff', 'request_handover',
+        'receive_handover', 'confirm_diff_report', 'start_transit', 'request_stock_in', 'receive_px', 'ship', 'deliver',
+        'delivery_failed', 'complete']) {
         expect(actionSpecs.containsKey(a), isTrue, reason: a);
       }
     });
 
-    test('pick_up: số mặc định = số yêu cầu; thiếu ảnh và tên thủ kho thì báo lỗi', () {
+    test('pick_up: số mặc định = số đã xuất; cần tờ khai, ảnh hàng và ảnh tờ khai; không còn tên thủ kho', () {
       final spec = actionSpecs['pick_up']!;
       final d = detail();
       final s = initialState(spec, d);
       expect(s.lines['l1']!.qty, 40);
       expect(s.lines['l2']!.qty, 10);
       final errors = validateForm(spec, d, s);
-      expect(errors, containsAll(['Thiếu Ảnh hàng', 'Thiếu Ảnh phiếu có chữ ký', 'Nhập tên thủ kho BTCOM xác nhận']));
+      expect(errors, containsAll(['Thiếu Ảnh hàng', 'Thiếu Ảnh tờ khai đã ký', 'Chưa có tờ khai — chờ thủ kho in tờ khai trên Lilog']));
+      expect(errors.any((e) => e.contains('thủ kho BTCOM xác nhận')), isFalse);
     });
 
-    test('pick_up: lệch phải có lý do, không vượt số yêu cầu', () {
+    test('pick_up: lệch số thì không xác nhận được — chuyển sang báo chênh lệch', () {
       final spec = actionSpecs['pick_up']!;
-      final d = detail();
-      final s = initialState(spec, d)
-        ..lines['l1']!.qty = 41
-        ..lines['l2']!.qty = 9;
-      final errors = validateForm(spec, d, s);
-      expect(errors.any((e) => e.startsWith('GAO25: vượt')), isTrue);
-      expect(errors.any((e) => e.startsWith('DAU: lệch')), isTrue);
-    });
-
-    test('pick_up hợp lệ dựng đúng input gửi server', () {
-      final spec = actionSpecs['pick_up']!;
-      final d = detail();
+      final d = detail(documents: [tokhai]);
       final s = initialState(spec, d)
         ..lines['l2']!.qty = 9
-        ..lines['l2']!.reason = 'Thiếu 1 thùng'
-        ..keeperName = 'Thủ kho Hà'
-        ..photos.addAll(const [Photo('/a.jpg', 'goods'), Photo('/b.jpg', 'receipt')]);
+        ..photos.addAll(const [Photo('/a.jpg', 'goods'), Photo('/b.jpg', 'tokhai')]);
+      expect(validateForm(spec, d, s), contains('Số thực nhận khác số đã xuất — bấm "Báo chênh lệch" để thủ kho điều chỉnh'));
+    });
+
+    test('pick_up hợp lệ dựng đúng input gửi server (không confirm_method / confirm_by)', () {
+      final spec = actionSpecs['pick_up']!;
+      final d = detail(documents: [tokhai]);
+      final s = initialState(spec, d)..photos.addAll(const [Photo('/a.jpg', 'goods'), Photo('/b.jpg', 'tokhai')]);
       expect(validateForm(spec, d, s), isEmpty);
       final input = buildInput(spec, d, s);
-      expect(input['confirm_method'], 'signature');
-      expect(input['confirm_by'], 'Thủ kho Hà');
-      expect(input['lines'], [
-        {'request_line': 'l1', 'qty': 40},
-        {'request_line': 'l2', 'qty': 9, 'reason': 'Thiếu 1 thùng'},
-      ]);
+      expect(input.containsKey('confirm_method'), isFalse);
+      expect(input['lines'], [{'request_line': 'l1', 'qty': 40}, {'request_line': 'l2', 'qty': 10}]);
       expect((input['photos'] as List).length, 2);
+    });
+
+    test('report_pickup_diff: phải có dòng lệch, lý do và ảnh', () {
+      final spec = actionSpecs['report_pickup_diff']!;
+      final d = detail(documents: [tokhai]);
+      final s = initialState(spec, d);
+      expect(validateForm(spec, d, s), containsAll(['Không có dòng nào lệch số đã xuất', 'Chụp ít nhất 1 ảnh']));
+      s.lines['l1']!.qty = 38;
+      expect(validateForm(spec, d, s), contains('GAO25: lệch so với 40, nhập lý do'));
+      s
+        ..lines['l1']!.reason = 'Thiếu 2 bao'
+        ..photos.add(const Photo('/c.jpg', 'damage'));
+      expect(validateForm(spec, d, s), isEmpty);
+    });
+
+    test('receive_handover: mã bàn giao bắt buộc, kiểm bằng bản băm khi ngoại tuyến', () {
+      final spec = actionSpecs['receive_handover']!;
+      final d = detail(handover: {'hash': sha256Hex('123456|r1')});
+      final s = initialState(spec, d)..photos.add(const Photo('/g.jpg', 'goods'));
+      expect(validateForm(spec, d, s), contains('Nhập mã bàn giao 6 chữ số do tài xế XECA đọc'));
+      s.handoverCode = '654321';
+      expect(validateForm(spec, d, s), contains('Mã bàn giao không đúng'));
+      s.handoverCode = '123456';
+      expect(validateForm(spec, d, s), isEmpty);
+      expect(buildInput(spec, d, s)['handover_code'], '123456');
+    });
+
+    test('confirm_diff_report và receive_px cần chứng từ đúng trạng thái', () {
+      final d = detail(documents: [{'kind': 'bbcl', 'no': 'BBCL-1', 'status': 'pending', 'step': 9}]);
+      expect(validateForm(actionSpecs['confirm_diff_report']!, d, ActionFormState()), isEmpty);
+      expect(validateForm(actionSpecs['confirm_diff_report']!, detail(), ActionFormState()),
+          ['Không có biên bản chênh lệch chờ xác nhận']);
+      expect(validateForm(actionSpecs['receive_px']!, detail(), ActionFormState()), ['Vận hành kho chưa in phiếu xuất kho']);
+      final px = detail(documents: [{'kind': 'px', 'no': 'PX-1', 'status': 'printed', 'step': 17}]);
+      expect(validateForm(actionSpecs['receive_px']!, px, ActionFormState()), isEmpty);
+    });
+
+    test('delivery_failed cần lý do, ảnh hiện trường và toạ độ', () {
+      final spec = actionSpecs['delivery_failed']!;
+      final d = detail();
+      final s = initialState(spec, d);
+      expect(validateForm(spec, d, s), containsAll(['Nhập lý do', 'Thiếu Ảnh hiện trường', 'Chưa lấy được vị trí — bật GPS và thử lại']));
+    });
+
+    test('deliver gửi "bên nhận không ký" khi đánh dấu; schedule gửi chuyến xe', () {
+      final deliver = actionSpecs['deliver']!;
+      final d = detail();
+      final s = initialState(deliver, d)
+        ..receiverName = 'Chị Lan'
+        ..noSignature = true;
+      expect(buildInput(deliver, d, s)['no_signature'], isTrue);
+      final schedule = actionSpecs['schedule']!;
+      final s2 = initialState(schedule, d)..busTrip = ' Xe 29B-123 07:30 ';
+      expect(buildInput(schedule, d, s2)['bus_trip'], 'Xe 29B-123 07:30');
+    });
+
+    test('tối đa 10 ảnh mỗi thao tác', () {
+      final spec = actionSpecs['complete']!;
+      final d = detail();
+      final s = initialState(spec, d)..photos.addAll([for (var i = 0; i < 11; i++) Photo('/p$i', i == 0 ? 'receipt' : 'goods')]);
+      expect(validateForm(spec, d, s), contains('Tối đa 10 ảnh mỗi thao tác'));
+    });
+
+    test('ảnh gửi kèm thời điểm chụp và toạ độ', () {
+      final p = Photo('/a.jpg', 'goods', takenAt: DateTime.utc(2026, 10, 28, 1, 2, 3), lat: 21.0, lng: 105.8);
+      expect(p.toJson(), {'url': '/a.jpg', 'kind': 'goods', 'taken_at': '2026-10-28T01:02:03.000Z', 'lat': 21.0, 'lng': 105.8});
+    });
+
+    test('sha256 khớp vector chuẩn và cách máy chủ băm mã bàn giao', () {
+      expect(sha256Hex(''), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+      expect(sha256Hex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+      expect(sha256Hex('a' * 1000).length, 64);
+    });
+
+    test('so phiên bản app với bản tối thiểu', () {
+      expect(versionLess('1.0.9', '1.1.0'), isTrue);
+      expect(versionLess('1.10.0', '1.9.3'), isFalse);
+      expect(versionLess('1.1', '1.1.0'), isFalse);
+      expect(versionLess('1.1.0', '1.1.0'), isFalse);
     });
 
     test('receive_handover lấy số tham chiếu từ mốc b7 và bắt ảnh khi lệch', () {
@@ -76,7 +152,7 @@ void main() {
         ..reason = 'Móp';
       expect(validateForm(spec, d, s), contains('Có chênh lệch: chụp ít nhất 1 ảnh'));
       s.handoverCode = '12a';
-      expect(validateForm(spec, d, s), contains('Mã bàn giao gồm 6 chữ số'));
+      expect(validateForm(spec, d, s), contains('Nhập mã bàn giao 6 chữ số do tài xế XECA đọc'));
     });
 
     test('ship gửi đúng số lệnh (không cho sửa)', () {

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../config/app_config.dart';
 import '../providers/session_provider.dart';
 import '../screens/login/login_screen.dart';
+import '../services/sync_queue.dart';
 
 /// Badge môi trường (LAB / STAGING / PROD). Ở debug/profile: chạm để đổi môi
 /// trường — đổi host ⇒ dọn phiên (token khác host) rồi về màn đăng nhập.
@@ -50,6 +51,8 @@ class EnvBadge extends ConsumerWidget {
     // Gỡ mọi tài khoản TRƯỚC khi đổi host: huỷ phiên trên máy chủ cũ, token không dùng được ở môi trường mới.
     await ref.read(sessionProvider.notifier).logoutAll();
     await AppConfig.switchEnvironment(selected);
+    // Hàng đợi thao tác theo môi trường (YCBS-01 §12.2): nạp hàng đợi của môi trường mới, không gửi nhầm.
+    await SyncQueue.instance.reloadForEnvironment();
     if (!context.mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const LoginScreen()),

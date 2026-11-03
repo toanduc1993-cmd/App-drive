@@ -2,13 +2,19 @@ import 'dart:io';
 
 import '../models/models.dart';
 import 'api_client.dart';
+import 'upgrade_gate.dart';
 
 /// Lớp gọi API XECA Kho vận dùng cho app tài xế (SPEC app tài xế §3).
 class XecaApi {
   const XecaApi();
 
   /// [as]: gọi bằng tài khoản đã lưu khác (SPEC §4.6) — mặc định tài khoản đang dùng.
-  Future<Me> me({String? as}) async => Me.fromJson(await ApiClient.execute('kv.request', 'me', as: as) as Map);
+  /// Hồ sơ + bản app tối thiểu của máy chủ (YCBS-01 §12.3): thấp hơn thì hiện màn hình buộc cập nhật.
+  Future<Me> me({String? as}) async {
+    final me = Me.fromJson(await ApiClient.execute('kv.request', 'me', as: as) as Map);
+    UpgradeGate.check(me.minAppVersion);
+    return me;
+  }
 
   /// filter: 'active' | 'done'
   Future<List<Job>> myJobs(String filter) async {

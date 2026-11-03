@@ -7,6 +7,7 @@ import 'theme/app_theme.dart';
 import 'widgets/env_badge.dart';
 import 'widgets/push_listener.dart';
 import 'widgets/sync_host.dart';
+import 'widgets/upgrade_host.dart';
 
 class XecaDriverApp extends StatelessWidget {
   const XecaDriverApp({super.key});
@@ -29,7 +30,7 @@ class XecaDriverApp extends StatelessWidget {
       ],
       // Bọc mọi route: bản không phải prod luôn thấy môi trường + backend đang nối.
       builder: (context, child) =>
-          PushListener(child: SyncHost(child: EnvBadge(child: child ?? const SizedBox.shrink()))),
+          UpgradeHost(child: PushListener(child: SyncHost(child: EnvBadge(child: child ?? const SizedBox.shrink())))),
     );
   }
 }

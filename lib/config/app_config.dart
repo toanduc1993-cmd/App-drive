@@ -76,6 +76,11 @@ class AppConfig {
   bool get isDev => environment == Environment.dev;
   bool get isProd => environment == Environment.prod;
 
+  /// Khoá / thư mục lưu trữ theo môi trường (YCBS-01 §12.2): dữ liệu LAB/STAGING và production không lẫn nhau
+  /// — thao tác chờ gửi của LAB không bao giờ gửi lên production. PROD giữ khoá cũ (không phải đăng nhập lại).
+  String ns(String key) => isProd ? key : '${environment.name}:$key';
+  String get storageDir => isProd ? 'prod' : environment.name;
+
   /// Host của backend đang kết nối (vd "khovan.xeca.vn").
   /// Dùng để hiển thị ở bản KHÔNG phải production, tránh test nhầm môi trường.
   String get apiHost {

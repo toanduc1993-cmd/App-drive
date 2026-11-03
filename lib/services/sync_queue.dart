@@ -6,11 +6,14 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../config/app_config.dart';
 import '../models/local_flow.dart';
 import '../utils/uuid.dart';
 import 'api_client.dart';
+import 'app_info.dart';
 import 'offline_store.dart';
 import 'token_storage.dart';
+import 'upgrade_gate.dart';
 import 'xeca_api.dart';
 
 /// 1 thao tác chờ gửi (SPEC app §4.8). [id] = op_id — gửi lại bao nhiêu lần server cũng chỉ ghi 1 lần.
@@ -22,7 +25,7 @@ class QueueItem {
   final String action;
   final String title;
   final Map<String, dynamic> input;
-  /// Ảnh chụp khi chưa tải lên được: [{path, kind}] — tải lên trước khi gửi thao tác.
+  /// Ảnh chụp khi chưa tải lên được: [{path, kind, taken_at?, lat?, lng?}] — tải lên trước khi gửi thao tác.
   final List<Map<String, dynamic>> pendingPhotos;
   final Map<String, dynamic> ctx;
   final DateTime createdAt;
@@ -60,7 +63,7 @@ class SyncQueue extends ChangeNotifier {
   SyncQueue._();
   static final SyncQueue instance = SyncQueue._();
 
-  static const _key = 'sync_queue_v1';
+  static String get _key => AppConfig.instance.ns('sync_queue_v1');
   static const retryEvery = Duration(seconds: 15);
 
   final List<QueueItem> _items = [];
@@ -90,6 +93,15 @@ class SyncQueue extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Đổi môi trường: bỏ hàng đợi trong bộ nhớ, nạp hàng đợi của môi trường mới (khoá riêng — AppConfig.ns).
+  Future<void> reloadForEnvironment() async {
+    _items.clear();
+    _loaded = false;
+    _timer?.cancel();
+    _timer = null;
+    await load();
+  }
+
   Future<void> _save() async {
     final p = await SharedPreferences.getInstance();
     await p.setString(_key, jsonEncode(_items.map((i) => i.toJson()).toList()));
@@ -106,7 +118,7 @@ class SyncQueue extends ChangeNotifier {
 
   /// Chép ảnh vào thư mục riêng của app — không bị hệ điều hành dọn như cache (SPEC §4.8).
   static Future<String> keepPhoto(File f) async {
-    final dir = Directory('${(await getApplicationSupportDirectory()).path}/pending_photos');
+    final dir = Directory('${(await getApplicationSupportDirectory()).path}/${AppConfig.instance.storageDir}/pending_photos');
     await dir.create(recursive: true);
     final dest = '${dir.path}/${uuidV4()}.jpg';
     await f.copy(dest);
@@ -126,6 +138,7 @@ class SyncQueue extends ChangeNotifier {
       onSynced?.call(item);
       return SubmitResult.sent;
     } on ApiException catch (e) {
+      if (e.code == 'UPGRADE_REQUIRED') UpgradeGate.rejected(e.details.join(' '));
       final outcome = classifyError(e.code);
       if (outcome == QueueOutcome.rejected) {
         await _remove(item);
@@ -166,6 +179,7 @@ class SyncQueue extends ChangeNotifier {
       } on ApiException catch (e) {
         item.attempts++;
         item.error = e.message;
+        if (e.code == 'UPGRADE_REQUIRED') UpgradeGate.rejected(e.details.join(' '));
         switch (classifyError(e.code)) {
           case QueueOutcome.rejected:
             item.state = 'rejected';
@@ -200,7 +214,11 @@ class SyncQueue extends ChangeNotifier {
         continue;
       }
       final urls = await api.upload([f], as: item.account);
-      item.input['photos'] = [...(item.input['photos'] as List? ?? const []), for (final u in urls) {'url': u, 'kind': p['kind']}];
+      final meta = {for (final k in const ['taken_at', 'lat', 'lng']) if (p[k] != null) k: p[k]};
+      item.input['photos'] = [
+        ...(item.input['photos'] as List? ?? const []),
+        for (final u in urls) {'url': u, 'kind': p['kind'], ...meta},
+      ];
       item.pendingPhotos.removeAt(0);
       await _save();
       await f.delete().catchError((Object e) {
@@ -209,7 +227,14 @@ class SyncQueue extends ChangeNotifier {
       });
     }
     // Gửi từ hàng đợi KHÔNG kèm expected_version: server kiểm điều kiện lúc nhận (URD 8.1).
-    final ctx = {...item.ctx, if (expectedVersion != null) 'expected_version': expectedVersion};
+    // device_now = giờ máy LÚC GỬI: server so với giờ server để biết đồng hồ máy lệch bao nhiêu (YCBS-01 §12.1);
+    // client_time vẫn là lúc bấm xác nhận. app_version: máy chủ từ chối bản thấp hơn bản tối thiểu (§12.3).
+    final ctx = {
+      ...item.ctx,
+      'device_now': DateTime.now().toUtc().toIso8601String(),
+      if (AppInfo.version.isNotEmpty) 'app_version': AppInfo.version,
+      if (expectedVersion != null) 'expected_version': expectedVersion,
+    };
     await api.actAs(item.requestId, item.action, item.input, ctx, as: item.account);
   }
 

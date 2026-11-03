@@ -4,12 +4,37 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../config/app_config.dart';
 import '../../providers/session_provider.dart';
 import '../../services/app_info.dart';
+import '../../services/sync_queue.dart';
+import '../../services/token_storage.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/account_switcher.dart';
 import '../../widgets/env_switcher.dart';
 import '../../widgets/ui_kit.dart';
 import '../jobs/jobs_screen.dart';
 import '../login/login_screen.dart';
+
+/// Đăng xuất khi còn thao tác chưa gửi: chặn, chỉ cho làm tiếp khi người dùng xác nhận chấp nhận mất dữ liệu
+/// (YCBS-01 §12.2). Trả true nếu được đăng xuất.
+Future<bool> confirmLoseQueue(BuildContext context, int pending) async {
+  if (pending == 0) return true;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (_) => AlertDialog(
+      title: const Text('Còn thao tác chưa gửi'),
+      content: Text('Còn $pending thao tác chưa gửi lên máy chủ. Đăng xuất bây giờ sẽ MẤT các thao tác này (kể cả ảnh).\n\n'
+          'Nên bật mạng và chờ đồng bộ xong rồi mới đăng xuất.'),
+      actions: [
+        FilledButton(onPressed: () => Navigator.pop(context, false), child: const Text('Ở lại, chờ đồng bộ')),
+        TextButton(
+          style: TextButton.styleFrom(foregroundColor: AppColors.red),
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Vẫn đăng xuất, chấp nhận mất'),
+        ),
+      ],
+    ),
+  );
+  return ok == true;
+}
 
 /// Tài khoản: tên, username, phiên bản, môi trường, đăng xuất (SPEC app tài xế §4.5).
 class AccountScreen extends ConsumerWidget {
@@ -56,6 +81,8 @@ class AccountScreen extends ConsumerWidget {
           label: Text(multi && session.others.isNotEmpty ? 'Đăng xuất ${me?.username ?? ''}' : 'Đăng xuất'),
           style: OutlinedButton.styleFrom(foregroundColor: AppColors.red),
           onPressed: () async {
+            final pending = SyncQueue.instance.pendingFor(TokenStorage.normalize(me?.username ?? '')).length;
+            if (!await confirmLoseQueue(context, pending)) return;
             final stillIn = await ref.read(sessionProvider.notifier).logout();
             if (!context.mounted) return;
             Navigator.of(context).pushAndRemoveUntil(

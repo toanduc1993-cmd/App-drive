@@ -2,10 +2,12 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../config/app_config.dart';
+
 /// Dữ liệu đã tải để dùng khi ngoại tuyến (SPEC app §4.8), theo từng tài khoản:
 /// danh sách "Việc của tôi" và chi tiết các việc đang làm. Chỉ là bản sao — server là nguồn đúng.
 class OfflineStore {
-  static const _prefix = 'cache_v1';
+  static String get _prefix => AppConfig.instance.ns('cache_v1');
 
   static String _jobsKey(String account, String filter) => '$_prefix:$account:jobs:$filter';
   static String _detailKey(String account, String id) => '$_prefix:$account:detail:$id';

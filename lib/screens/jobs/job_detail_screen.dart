@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../config/app_config.dart';
@@ -43,6 +44,14 @@ class JobDetailScreen extends ConsumerWidget {
               if (d.driverActions.isEmpty && AppConfig.instance.multiAccountEnabled) _SwitchHint(requestId: requestId),
               _PendingSync(requestId: requestId),
               _Header(d: d),
+              if (d.job.leg == 1 && d.counterpart != null && !d.counterpart!.isEmpty) ...[
+                const SizedBox(height: 12),
+                _Counterpart(requestId: requestId, c: d.counterpart!),
+              ],
+              if (d.documents.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                _Documents(d: d),
+              ],
               if (d.handoverCode != null && d.handoverCode!.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 _HandoverCode(code: d.handoverCode!),
@@ -137,7 +146,121 @@ class _Header extends StatelessWidget {
           ),
         if (j.pickupTime != null) Text('Giờ nhận tại bến: ${formatDateTime(j.pickupTime)}'),
         if (j.hnArriveTime != null) Text('Tài xế XECA có mặt: ${formatDateTime(j.hnArriveTime)}'),
+        if ((j.busTrip ?? '').isNotEmpty) Text('Chuyến xe khách: ${j.busTrip}'),
         Text('Ngày yêu cầu: ${formatDate(j.requestedDate)} · ${formatQty(j.totalWeight)} kg'),
+      ]),
+    );
+  }
+}
+
+/// Người của đối tác nhận hàng tại bến (YCBS-01 §5.4): gọi điện, chỉ đường; xem được khi ngoại tuyến (chi tiết đã lưu).
+/// SĐT chỉ có với tài xế XECA được giao và ẩn khi đơn đã đóng (máy chủ quyết định). Người nhận đổi sau lần xem trước
+/// thì hiện băng "Người nhận đã thay đổi".
+class _Counterpart extends StatefulWidget {
+  const _Counterpart({required this.requestId, required this.c});
+  final String requestId;
+  final Counterpart c;
+  @override
+  State<_Counterpart> createState() => _CounterpartState();
+}
+
+class _CounterpartState extends State<_Counterpart> {
+  bool _changed = false;
+
+  String get _key => AppConfig.instance.ns('receiver_seen:${widget.requestId}');
+
+  @override
+  void initState() {
+    super.initState();
+    _check();
+  }
+
+  Future<void> _check() async {
+    final at = widget.c.changedAt;
+    if (at == null) return;
+    final p = await SharedPreferences.getInstance();
+    final seen = DateTime.tryParse(p.getString(_key) ?? '');
+    if (seen == null) {
+      await p.setString(_key, at.toIso8601String()); // lần xem đầu: chưa có gì để so
+      return;
+    }
+    if (at.isAfter(seen) && mounted) setState(() => _changed = true);
+  }
+
+  Future<void> _ack() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_key, widget.c.changedAt!.toIso8601String());
+    if (mounted) setState(() => _changed = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.c;
+    return AppCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (_changed)
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+            decoration: BoxDecoration(color: AppColors.tintAmber, borderRadius: BorderRadius.circular(10)),
+            child: Row(children: [
+              Expanded(child: Text('Người nhận đã thay đổi', style: AppTheme.manrope(size: 14, weight: FontWeight.w800, color: AppColors.amber))),
+              TextButton(onPressed: _ack, child: const Text('Đã xem')),
+            ]),
+          ),
+        Text('Người nhận tại bến', style: AppTheme.sora(size: 15)),
+        const SizedBox(height: 6),
+        Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(c.name ?? '—', style: AppTheme.manrope(size: 15, weight: FontWeight.w700)),
+              if ((c.phone ?? '').isNotEmpty) Text(c.phone!, style: AppTheme.manrope(size: 14)),
+              if ((c.time ?? '').isNotEmpty) Text('Hẹn: ${formatDateTime(c.time)}', style: AppTheme.manrope(size: 13)),
+              if ((c.note ?? '').isNotEmpty) Text(c.note!, style: AppTheme.manrope(size: 13, color: AppColors.secondary)),
+            ]),
+          ),
+          if ((c.phone ?? '').isNotEmpty)
+            IconButton.filledTonal(
+              icon: const Icon(Icons.call),
+              onPressed: () => launchUrl(Uri(scheme: 'tel', path: c.phone!.replaceAll(RegExp(r'[^0-9+]'), ''))),
+            ),
+        ]),
+      ]),
+    );
+  }
+}
+
+/// Chứng từ của đơn: tờ khai (b7, b9), phiếu xuất kho PX (b17–b20), biên bản chênh lệch.
+class _Documents extends StatelessWidget {
+  const _Documents({required this.d});
+  final RequestDetail d;
+
+  static const _status = {
+    'issued': 'Đã cấp', 'handed_over': 'Đã bàn giao', 'cancelled': 'Đã huỷ', 'printed': 'Đã in',
+    'received_by_driver': 'Tài xế đã nhận', 'two_returned': 'Đã nhận 02 liên', 'copy3_received': 'Đã nhận liên 3',
+    'pending': 'Chờ xác nhận', 'confirmed': 'Đã xác nhận',
+  };
+  static const _kind = {'tokhai': 'Tờ khai gửi hàng', 'px': 'Phiếu xuất kho', 'bbcl': 'Biên bản chênh lệch'};
+
+  @override
+  Widget build(BuildContext context) {
+    final docs = [
+      for (final k in const ['tokhai', 'px']) d.doc(k),
+      d.doc('bbcl', step: 9),
+      d.doc('bbcl', step: 12),
+    ].whereType<KvDocument>().toList();
+    if (docs.isEmpty) return const SizedBox.shrink();
+    return AppCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Chứng từ', style: AppTheme.sora(size: 15)),
+        const SizedBox(height: 6),
+        for (final doc in docs)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text('${_kind[doc.kind] ?? doc.kind} ${doc.no} · ${_status[doc.status] ?? doc.status}',
+                style: AppTheme.manrope(size: 14, weight: doc.status == 'pending' ? FontWeight.w800 : FontWeight.w500,
+                    color: doc.status == 'pending' ? AppColors.amber : AppColors.ink)),
+          ),
       ]),
     );
   }
@@ -170,7 +293,7 @@ class _Lines extends StatelessWidget {
         for (final l in d.lines) ...[
           Text('${l.productCode} · ${l.productName}', style: AppTheme.manrope(size: 14, weight: FontWeight.w700)),
           Text([
-            'Yêu cầu: ${formatQty(l.qty)} ${l.unit ?? ''}',
+            '${d.job.leg == 1 && d.doc('tokhai') != null ? 'Đã xuất' : 'Yêu cầu'}: ${formatQty(l.qty)} ${l.unit ?? ''}',
             if (l.lot != null) 'Lô ${l.lot}${l.expiredDate != null ? ' · HSD ${formatDate(l.expiredDate)}' : ''}',
             for (final s in steps)
               if (at[s]!.containsKey(l.id)) 'B$s: ${formatQty(at[s]![l.id])}',

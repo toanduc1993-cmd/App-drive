@@ -10,8 +10,10 @@ class Me {
   final bool isOps;
   /// 'xeca' (tài xế XECA chặng Hà Nội) và/hoặc '3pl' (tài xế đối tác).
   final List<String> driverTypes;
+  /// Bản app tối thiểu (setting `xeca-khovan.app.min_version`); null = không yêu cầu.
+  final String? minAppVersion;
   const Me({required this.username, required this.name, this.partyId, this.isDriver = false, this.isOps = false,
-      this.driverTypes = const []});
+      this.driverTypes = const [], this.minAppVersion});
 
   String get driverTypeLabel => [
         if (driverTypes.contains('xeca')) 'Tài xế XECA',
@@ -25,6 +27,7 @@ class Me {
         isDriver: j['is_driver'] == true,
         isOps: j['is_ops'] == true,
         driverTypes: (j['driver_types'] as List? ?? const []).map((e) => '$e').toList(),
+        minAppVersion: j['min_app_version']?.toString(),
       );
 }
 
@@ -66,11 +69,13 @@ class Job {
   /// Kho trung chuyển của đối tác (ADR XK-0006): tên đối tác + tên kho, để hiện "Kho tổng → Văn Minh".
   final String? hubPartner;
   final String? hubName;
+  /// Chuyến xe khách tài xế đối tác chốt ở b4 (YCBS-01 §5.2).
+  final String? busTrip;
 
   const Job({
     required this.id, required this.code, required this.leg, required this.status, required this.statusText,
     required this.pickup, required this.drop, this.requestedDate, this.pickupTime, this.hnArriveTime,
-    this.actions = const [], this.myRoles = const [], this.totalWeight, this.hubPartner, this.hubName,
+    this.actions = const [], this.myRoles = const [], this.totalWeight, this.hubPartner, this.hubName, this.busTrip,
   });
 
   factory Job.fromJson(Map j) => Job(
@@ -90,6 +95,7 @@ class Job {
         // my_jobs: hub = {code, name, partner}; chi tiết: hub là id, thông tin ở hub_info.
         hubPartner: _hub(j)?['partner']?.toString(),
         hubName: _hub(j)?['name']?.toString(),
+        busTrip: j['bus_trip']?.toString(),
       );
 
   static Map? _hub(Map j) => j['hub'] is Map ? j['hub'] as Map : (j['hub_info'] is Map ? j['hub_info'] as Map : null);
@@ -124,13 +130,26 @@ class ReqLine {
 
 class Photo {
   final String url;
-  final String kind; // goods | receipt | damage | other
+  final String kind; // goods | receipt | tokhai | damage | other
   /// Ảnh chụp khi chưa tải lên được (ngoại tuyến, SPEC §4.8): [url] rỗng, tải lên khi đồng bộ.
   final String? localPath;
-  const Photo(this.url, this.kind, {this.localPath});
+  /// Thời điểm chụp và toạ độ lúc chụp (YCBS-01 §12.4).
+  final DateTime? takenAt;
+  final double? lat;
+  final double? lng;
+  const Photo(this.url, this.kind, {this.localPath, this.takenAt, this.lat, this.lng});
   bool get isLocal => url.isEmpty && localPath != null;
-  factory Photo.fromJson(dynamic j) => j is Map ? Photo('${j['url']}', '${j['kind'] ?? 'other'}') : Photo('$j', 'other');
-  Map<String, dynamic> toJson() => {'url': url, 'kind': kind};
+  factory Photo.fromJson(dynamic j) => j is Map
+      ? Photo('${j['url']}', '${j['kind'] ?? 'other'}',
+          takenAt: DateTime.tryParse('${j['taken_at'] ?? ''}'), lat: _num(j['lat'])?.toDouble(), lng: _num(j['lng'])?.toDouble())
+      : Photo('$j', 'other');
+  /// Phần thông tin chụp (gửi kèm url, hoặc lưu kèm ảnh chờ trong hàng đợi).
+  Map<String, dynamic> meta() => {
+        if (takenAt != null) 'taken_at': takenAt!.toUtc().toIso8601String(),
+        if (lat != null) 'lat': lat,
+        if (lng != null) 'lng': lng,
+      };
+  Map<String, dynamic> toJson() => {'url': url, 'kind': kind, ...meta()};
 }
 
 class CheckpointLine {
@@ -171,30 +190,73 @@ class Checkpoint {
       );
 }
 
+/// Người của đối tác nhận hàng tại bến (YCBS-01 §5.4) — không phải hồ sơ tài xế đối tác. SĐT chỉ có với tài xế XECA được giao.
+class Counterpart {
+  final String? name;
+  final String? phone;
+  final String? time;
+  final String? note;
+  final DateTime? changedAt;
+  const Counterpart({this.name, this.phone, this.time, this.note, this.changedAt});
+  bool get isEmpty => (name ?? '').isEmpty && (phone ?? '').isEmpty;
+  static Counterpart? fromJson(dynamic j) => j is Map
+      ? Counterpart(name: j['name']?.toString(), phone: j['phone']?.toString(), time: j['time']?.toString(),
+          note: j['note']?.toString(), changedAt: DateTime.tryParse('${j['changed_at'] ?? ''}'))
+      : null;
+}
+
+/// Chứng từ (SPEC-ycbs01 T3): tờ khai (KV1), phiếu xuất kho PX (KV2), biên bản chênh lệch.
+class KvDocument {
+  final String kind; // tokhai | px | bbcl
+  final String no;
+  final String status;
+  final int? step;
+  const KvDocument({required this.kind, required this.no, required this.status, this.step});
+  factory KvDocument.fromJson(Map j) =>
+      KvDocument(kind: '${j['kind']}', no: '${j['no'] ?? ''}', status: '${j['status'] ?? ''}', step: _num(j['step'])?.toInt());
+}
+
 class RequestDetail {
   final Job job;
   final int version;
+  /// b8 — mã bàn giao (chỉ tài xế XECA nhận; dẫn xuất từ số tờ khai, hiện được khi ngoại tuyến — T4).
   final String? handoverCode;
+  /// b9 — bản băm `sha256("<mã>|<request_id>")` cho tài xế đối tác kiểm mã khi ngoại tuyến.
+  final String? handoverHash;
   final List<ReqLine> lines;
   final List<Checkpoint> checkpoints;
   final List<String> driverActions;
-  const RequestDetail({required this.job, required this.version, this.handoverCode, required this.lines,
-      required this.checkpoints, required this.driverActions});
+  final Counterpart? counterpart;
+  final List<KvDocument> documents;
+  const RequestDetail({required this.job, required this.version, this.handoverCode, this.handoverHash, required this.lines,
+      required this.checkpoints, required this.driverActions, this.counterpart, this.documents = const []});
 
   factory RequestDetail.fromJson(Map j) {
     final req = Map<String, dynamic>.from(j['request'] as Map);
     req['roles'] = j['roles'];
     if (j['hub'] is Map) req['hub_info'] = j['hub'];
     final meta = req['meta'] is Map ? req['meta'] as Map : const {};
-    final handover = meta['handover'] is Map ? meta['handover'] as Map : const {};
+    final metaHandover = meta['handover'] is Map ? meta['handover'] as Map : const {};
+    final handover = j['handover'] is Map ? j['handover'] as Map : const {};
     return RequestDetail(
       job: Job.fromJson(req),
       version: _num(req['version'])?.toInt() ?? 0,
-      handoverCode: handover['code']?.toString(),
+      handoverCode: (handover['code'] ?? metaHandover['code'])?.toString(),
+      handoverHash: handover['hash']?.toString(),
       lines: (j['lines'] as List? ?? const []).whereType<Map>().map(ReqLine.fromJson).toList(),
       checkpoints: (j['checkpoints'] as List? ?? const []).whereType<Map>().map(Checkpoint.fromJson).toList(),
       driverActions: (j['driver_actions'] as List? ?? const []).map((e) => '$e').toList(),
+      counterpart: Counterpart.fromJson(j['counterpart']),
+      documents: (j['documents'] as List? ?? const []).whereType<Map>().map(KvDocument.fromJson).toList(),
     );
+  }
+
+  /// Chứng từ đang hiệu lực theo loại (bỏ bản đã huỷ); [step] lọc biên bản theo bước.
+  KvDocument? doc(String kind, {int? step}) {
+    for (final d in documents.reversed) {
+      if (d.kind == kind && d.status != 'cancelled' && (step == null || d.step == step)) return d;
+    }
+    return null;
   }
 
   /// Số thực tế ghi ở mốc [step] gần nhất: request_line -> qty. Rỗng nếu chưa có.

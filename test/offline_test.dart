@@ -12,10 +12,12 @@ import 'package:xeca_driver/models/action_spec.dart';
 import 'package:xeca_driver/models/local_flow.dart';
 import 'package:xeca_driver/models/models.dart';
 import 'package:xeca_driver/services/api_client.dart';
+import 'package:xeca_driver/services/app_info.dart';
 import 'package:xeca_driver/services/net_monitor.dart';
 import 'package:xeca_driver/services/offline_store.dart';
 import 'package:xeca_driver/services/sync_queue.dart';
 import 'package:xeca_driver/services/token_storage.dart';
+import 'package:xeca_driver/services/upgrade_gate.dart';
 
 Map<String, dynamic> detailJson({String status = 'awaiting_handover', List<String> actions = const ['receive_handover']}) => {
       'request': {'id': 'r1', 'code': 'KV1-1', 'leg': 1, 'status': status, 'version': 7, 'meta': {}},
@@ -80,23 +82,42 @@ void main() {
       expect(classifyError('REFRESH_TEMP'), QueueOutcome.retry);
       expect(classifyError('WAITING_COUNTERPART'), QueueOutcome.waiting);
       expect(classifyError('WAITING_SOURCE'), QueueOutcome.waiting);
+      expect(classifyError('UPGRADE_REQUIRED'), QueueOutcome.waiting, reason: 'giữ thao tác, gửi lại sau khi cập nhật app');
       expect(classifyError('INVALID_TRANSITION'), QueueOutcome.rejected);
       expect(classifyError('VALIDATION'), QueueOutcome.rejected);
     });
 
-    test('should send the coach plate on b9 for the consignment declaration', () {
+    test('should not send a coach plate on b9 any more (D09)', () {
       final spec = actionSpecs['receive_handover']!;
       final d = RequestDetail.fromJson(detailJson());
-      final s = initialState(spec, d)..vehiclePlate = ' 37b-012.34 ';
-      expect(buildInput(spec, d, s)['vehicle_plate'], '37B-012.34');
       expect(buildInput(spec, d, initialState(spec, d)).containsKey('vehicle_plate'), isFalse);
+    });
+
+    test('should show the server-derived handover code on b8 and not send it', () {
+      final spec = actionSpecs['request_handover']!;
+      final j = detailJson(status: 'picked_up', actions: ['request_handover'])..['handover'] = {'code': '314159'};
+      final d = RequestDetail.fromJson(j);
+      final s = initialState(spec, d);
+      expect(s.shownHandoverCode, '314159');
+      expect(buildInput(spec, d, s).containsKey('handover_code'), isFalse);
+    });
+
+    test('should keep status and actions for actions that do not change status', () {
+      final after = applyLocally(detailJson(status: 'shipped', actions: ['deliver', 'delivery_failed']), 'delivery_failed',
+          {'reason': 'Bưu điện đóng cửa'}, at: DateTime(2026, 10, 28));
+      expect((after['request'] as Map)['status'], 'shipped');
+      expect(after['driver_actions'], ['deliver', 'delivery_failed']);
+      final diff = applyLocally(detailJson(status: 'hn_accepted', actions: ['pick_up', 'report_pickup_diff']), 'report_pickup_diff',
+          {'lines': []}, at: DateTime(2026, 10, 28));
+      expect(diff['driver_actions'], isEmpty, reason: 'chờ tờ khai mới');
     });
 
     test('should generate a 6-digit handover code for b8 and not send local-only photos', () {
       final spec = actionSpecs['request_handover']!;
       final d = RequestDetail.fromJson(detailJson(status: 'picked_up', actions: ['request_handover']));
       final s = initialState(spec, d);
-      expect(s.generatedHandoverCode, matches(RegExp(r'^\d{6}$')));
+      expect(s.generatedHandoverCode, matches(RegExp(r'^\d{6}$')), reason: 'máy chủ chưa có mã (chưa cấu hình khoá)');
+      expect(s.shownHandoverCode, s.generatedHandoverCode);
       expect(buildInput(spec, d, s)['handover_code'], s.generatedHandoverCode);
 
       final complete = actionSpecs['complete']!;
@@ -139,6 +160,39 @@ void main() {
       expect(await SyncQueue.instance.submit(item('receive_handover'), expectedVersion: 7), SubmitResult.sent);
       expect(SyncQueue.instance.pendingCount, 0);
       expect((argsOf(calls.single)[3] as Map)['expected_version'], 7);
+    });
+
+    test('should send device_now (time of sending) and app_version with every action', () async {
+      AppInfo.version = '1.2.0';
+      final before = DateTime.now().toUtc();
+      await SyncQueue.instance.submit(item('receive_handover'));
+      final ctx = argsOf(calls.single)[3] as Map;
+      expect(ctx['client_time'], '2026-09-30T01:00:00Z', reason: 'giờ bấm xác nhận giữ nguyên');
+      expect(DateTime.parse(ctx['device_now'] as String).isBefore(before.subtract(const Duration(seconds: 1))), isFalse);
+      expect(ctx['app_version'], '1.2.0');
+    });
+
+    test('should keep the action and raise the upgrade screen on UPGRADE_REQUIRED', () async {
+      UpgradeGate.reset();
+      server = (_) => res({'data': null, 'error': {'code': 'EXECUTE_ERROR', 'message': 'UPGRADE_REQUIRED',
+        'details': ['Ứng dụng cần cập nhật lên bản 1.3.0 trở lên']}, 'meta': {}}, 200);
+      expect(await SyncQueue.instance.submit(item('receive_handover')), SubmitResult.queued);
+      expect(SyncQueue.instance.pendingFor(account, 'r1').single.state, 'waiting');
+      expect(UpgradeGate.required.value, '1.3.0');
+      UpgradeGate.reset();
+    });
+
+    test('should keep LAB and production queues apart', () async {
+      server = (_) => throw const SocketException('offline');
+      await SyncQueue.instance.submit(item('receive_handover'));
+      expect(SyncQueue.instance.pendingCount, 1);
+      AppConfig.init(env: Environment.prod);
+      await SyncQueue.instance.reloadForEnvironment();
+      expect(SyncQueue.instance.pendingCount, 0, reason: 'thao tác LAB không gửi lên production');
+      AppConfig.init(env: Environment.dev);
+      await SyncQueue.instance.reloadForEnvironment();
+      expect(SyncQueue.instance.pendingCount, 1);
+      expect(AppConfig.instance.ns('sync_queue_v1'), 'dev:sync_queue_v1');
     });
 
     test('should queue on network loss, predict locally, then sync WITHOUT expected_version', () async {
