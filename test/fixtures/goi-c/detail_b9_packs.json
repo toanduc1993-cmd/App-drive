@@ -1,0 +1,93 @@
+{
+  "request": {
+    "id": "r1",
+    "code": "KV1-THU-C1",
+    "leg": 1,
+    "status": "awaiting_handover",
+    "version": 9,
+    "meta": {
+      "packs": {
+        "loose": 1,
+        "loose_source": "lilog",
+        "loose_by": "Lilog"
+      }
+    }
+  },
+  "lines": [
+    {
+      "id": "l1",
+      "source_line_id": "501:L25:2027-12-31",
+      "product_code": "NUOC500",
+      "product_name": "Nước suối 500ml",
+      "unit": "chai",
+      "qty": 25,
+      "pack_size": 12,
+      "lot": "L25",
+      "expired_date": "2027-12-31"
+    }
+  ],
+  "checkpoints": [
+    {
+      "action": "pick_up",
+      "step": 7,
+      "meta": {
+        "packs": {
+          "mode": "quick",
+          "expected": 3,
+          "received": 3,
+          "diff": false
+        }
+      },
+      "lines": [
+        {
+          "request_line": "l1",
+          "qty": 25
+        }
+      ]
+    }
+  ],
+  "documents": [
+    {
+      "kind": "tokhai",
+      "no": "TK-KV1-THU-C1",
+      "status": "handed_over",
+      "step": 7
+    }
+  ],
+  "driver_actions": [
+    "receive_handover"
+  ],
+  "handover": {
+    "hash": null
+  },
+  "packs": {
+    "enabled": true,
+    "boxes": 2,
+    "loose": 1,
+    "computed": 3,
+    "total": 3,
+    "overridden": false,
+    "text": "3 kiện (2 thùng + 1 kiện gom lẻ)",
+    "expected": 3,
+    "last_received": {
+      "action": "pick_up",
+      "received": 3
+    },
+    "missing": [],
+    "has_rest": true,
+    "loose_by": "Lilog",
+    "loose_source": "lilog",
+    "total_by": null,
+    "total_reason": null,
+    "lines": {
+      "l1": "2 thùng + 1 chai"
+    },
+    "modes": {
+      "pick_up": "quick",
+      "receive_handover": "quick",
+      "report_pickup_diff": "record",
+      "stock_in": "count",
+      "deliver": "count"
+    }
+  }
+}

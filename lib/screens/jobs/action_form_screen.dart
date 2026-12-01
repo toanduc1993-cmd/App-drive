@@ -233,7 +233,9 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
               onTap: _pickTime,
             ),
           ],
-          if (spec.lineMode != LineMode.none) ...[
+          // YCBS-03 Gói C: số kiện — máy chủ quyết định có ô này hay không (detail.packs.modes).
+          if (packsMode(spec, d) != null) ...[const SizedBox(height: 16), _packsCard(d)],
+          if (showLines(spec, d, _s)) ...[
             const SizedBox(height: 16),
             Text(
               spec.lineMode == LineMode.exact ? 'Đối chiếu danh mục (đúng lô, đúng số)' : 'Số thực tế từng dòng',
@@ -293,12 +295,12 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
               title: const Text('Bên nhận không ký'),
               controlAffinity: ListTileControlAffinity.leading,
             ),
-          if (spec.reason != Need.none) ...[
+          if (spec.reason != Need.none || packsMismatch(spec, d, _s)) ...[
             const SizedBox(height: 16),
             TextField(
               maxLines: 2,
               decoration: InputDecoration(
-                labelText: spec.reason == Need.required ? 'Lý do (bắt buộc)' : 'Lý do / ghi chú (nếu có)',
+                labelText: spec.reason == Need.required || packsMismatch(spec, d, _s) ? 'Lý do (bắt buộc)' : 'Lý do / ghi chú (nếu có)',
               ),
               onChanged: (v) => _s.reason = v,
             ),
@@ -362,6 +364,49 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
       return px == null ? null : 'Phiếu xuất kho số ${px.no}';
     }
     return null;
+  }
+
+  /// YCBS-03 Gói C: số kiện phải nhận và ô số kiện thực nhận / thực giao.
+  Widget _packsCard(RequestDetail d) {
+    final p = d.packs!;
+    final quick = packsMode(spec, d) == 'quick';
+    final label = spec.name == 'deliver' ? 'Số kiện thực giao' : 'Số kiện thực nhận';
+    final mismatch = packsMismatch(spec, d, _s);
+    final match = quick && p.expected != null && _s.packsReceived == p.expected;
+    return AppCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.inventory_2_outlined, color: AppColors.brand),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              p.expected == null ? 'Chưa tính được số kiện (thiếu quy cách: ${p.missing.join(', ')})' : 'Phải nhận: ${p.text}',
+              style: AppTheme.manrope(size: 15, weight: FontWeight.w700),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 8),
+        TextField(
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(labelText: quick ? '$label (đếm kiện)' : '$label (nếu có)', prefixIcon: const Icon(Icons.tag)),
+          onChanged: (v) => setState(() {
+            _s.packsReceived = int.tryParse(v.trim());
+            // Khớp kiện: số từng dòng về đúng số phải nhận (hệ thống tự ghi), bỏ số đã sửa trước đó.
+            if (quick && p.expected != null && _s.packsReceived == p.expected) {
+              referenceQty(spec, d).forEach((id, q) => _s.lines[id] = LineEntry(q));
+            }
+          }),
+        ),
+        if (match)
+          Text('Khớp số kiện — số từng dòng tự ghi bằng số phải nhận.', style: AppTheme.manrope(size: 13, color: AppColors.secondary)),
+        if (mismatch && spec.name == 'pick_up')
+          Text('Lệch số kiện — không xác nhận. Bấm "Báo chênh lệch" để thủ kho điều chỉnh trên Lilog.',
+              style: AppTheme.manrope(size: 13, color: AppColors.red)),
+        if (mismatch && spec.name != 'pick_up')
+          Text('Lệch số kiện — nhập lý do, chụp ảnh và nhập số thực nhận từng dòng để lập biên bản chênh lệch.',
+              style: AppTheme.manrope(size: 13, color: AppColors.red)),
+      ]),
+    );
   }
 
   Widget _lineRow(ReqLine l) {
