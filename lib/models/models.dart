@@ -216,32 +216,35 @@ class KvDocument {
       KvDocument(kind: '${j['kind']}', no: '${j['no'] ?? ''}', status: '${j['status'] ?? ''}', step: _num(j['step'])?.toInt());
 }
 
-/// YCBS-03 Gói C — số kiện do máy chủ tính (lib/packs.js); null / enabled = false: máy chủ chưa bật hoặc bản máy chủ cũ.
+/// YCBS-03 Gói C — số kiện LẤY TỪ LILOG (máy chủ trả nguyên, đã định dạng "2,08"); null / enabled = false: máy chủ chưa bật hoặc bản cũ.
 class PacksInfo {
   final bool enabled;
-  /// Số kiện phải nhận hiện tại (số thực nhận gần nhất đã ghi, không thì tính theo quy cách); null = thiếu quy cách.
-  final int? expected;
-  final String text;
-  final int boxes;
-  final int? loose;
+  /// Tổng số kiện Lilog (chữ, "2,08"); rỗng = chưa có.
+  final String totalText;
+  /// Mã hàng Lilog chưa có số kiện, và câu cảnh báo ("Lilog chưa có số kiện").
   final List<String> missing;
-  /// Theo dòng yêu cầu: "x thùng + y <đơn vị>" (null = thiếu quy cách).
-  final Map<String, String?> lines;
-  /// Cách nhập theo thao tác: quick (xác nhận nhanh theo kiện) | count (thêm ô số kiện) | record.
+  final String missingText;
+  /// "Tổng số kiện thực giao" (số nguyên) — có thì mới xác nhận nhanh theo kiện.
+  final int? handover;
+  /// Số kiện phải nhận (đếm) hiện tại: số thực nhận gần nhất đã ghi, không thì tổng số kiện thực giao; null = không có.
+  final int? expected;
+  /// Theo dòng yêu cầu: số kiện Lilog (chữ); rỗng = dòng lô sau của cùng dòng phiếu, hoặc Lilog chưa có số.
+  final Map<String, String> lines;
+  /// Cách nhập theo thao tác: quick | count | record.
   final Map<String, String> modes;
-  const PacksInfo({required this.enabled, this.expected, this.text = '', this.boxes = 0, this.loose, this.missing = const [],
+  const PacksInfo({required this.enabled, this.totalText = '', this.missing = const [], this.missingText = '', this.handover, this.expected,
       this.lines = const {}, this.modes = const {}});
 
   static PacksInfo? fromJson(Object? j) {
     if (j is! Map || j['enabled'] != true) return null;
     return PacksInfo(
       enabled: true,
-      expected: _num(j['expected'])?.toInt(),
-      text: '${j['text'] ?? ''}',
-      boxes: _num(j['boxes'])?.toInt() ?? 0,
-      loose: _num(j['loose'])?.toInt(),
+      totalText: '${j['total_text'] ?? ''}',
       missing: (j['missing'] as List? ?? const []).map((e) => '$e').toList(),
-      lines: {for (final e in (j['lines'] as Map? ?? const {}).entries) '${e.key}': e.value?.toString()},
+      missingText: '${j['missing_text'] ?? ''}',
+      handover: _num(j['handover'])?.toInt(),
+      expected: _num(j['expected'])?.toInt(),
+      lines: {for (final e in (j['lines'] as Map? ?? const {}).entries) '${e.key}': '${e.value ?? ''}'},
       modes: {for (final e in (j['modes'] as Map? ?? const {}).entries) '${e.key}': '${e.value}'},
     );
   }

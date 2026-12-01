@@ -380,15 +380,21 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              p.expected == null ? 'Chưa tính được số kiện (thiếu quy cách: ${p.missing.join(', ')})' : 'Phải nhận: ${p.text}',
+              p.expected == null
+                  ? (quick ? 'Chưa có tổng số kiện thực giao — nhập số từng dòng' : 'Số kiện (nếu có)')
+                  : 'Phải nhận: ${p.expected} kiện',
               style: AppTheme.manrope(size: 15, weight: FontWeight.w700),
             ),
           ),
         ]),
+        Text(
+          'Số kiện Lilog: ${p.totalText.isEmpty ? '—' : p.totalText}${p.missing.isNotEmpty ? ' · ${p.missingText}: ${p.missing.join(', ')}' : ''}',
+          style: AppTheme.manrope(size: 13, color: AppColors.secondary),
+        ),
         const SizedBox(height: 8),
         TextField(
           keyboardType: TextInputType.number,
-          decoration: InputDecoration(labelText: quick ? '$label (đếm kiện)' : '$label (nếu có)', prefixIcon: const Icon(Icons.tag)),
+          decoration: InputDecoration(labelText: quick && p.expected != null ? '$label (đếm kiện)' : '$label (nếu có)', prefixIcon: const Icon(Icons.tag)),
           onChanged: (v) => setState(() {
             _s.packsReceived = int.tryParse(v.trim());
             // Khớp kiện: số từng dòng về đúng số phải nhận (hệ thống tự ghi), bỏ số đã sửa trước đó.
