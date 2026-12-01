@@ -216,6 +216,39 @@ class KvDocument {
       KvDocument(kind: '${j['kind']}', no: '${j['no'] ?? ''}', status: '${j['status'] ?? ''}', step: _num(j['step'])?.toInt());
 }
 
+/// YCBS-03 Gói C — số kiện do máy chủ tính (lib/packs.js); null / enabled = false: máy chủ chưa bật hoặc bản máy chủ cũ.
+class PacksInfo {
+  final bool enabled;
+  /// Số kiện phải nhận hiện tại (số thực nhận gần nhất đã ghi, không thì tính theo quy cách); null = thiếu quy cách.
+  final int? expected;
+  final String text;
+  final int boxes;
+  final int? loose;
+  final List<String> missing;
+  /// Theo dòng yêu cầu: "x thùng + y <đơn vị>" (null = thiếu quy cách).
+  final Map<String, String?> lines;
+  /// Cách nhập theo thao tác: quick (xác nhận nhanh theo kiện) | count (thêm ô số kiện) | record.
+  final Map<String, String> modes;
+  const PacksInfo({required this.enabled, this.expected, this.text = '', this.boxes = 0, this.loose, this.missing = const [],
+      this.lines = const {}, this.modes = const {}});
+
+  static PacksInfo? fromJson(Object? j) {
+    if (j is! Map || j['enabled'] != true) return null;
+    return PacksInfo(
+      enabled: true,
+      expected: _num(j['expected'])?.toInt(),
+      text: '${j['text'] ?? ''}',
+      boxes: _num(j['boxes'])?.toInt() ?? 0,
+      loose: _num(j['loose'])?.toInt(),
+      missing: (j['missing'] as List? ?? const []).map((e) => '$e').toList(),
+      lines: {for (final e in (j['lines'] as Map? ?? const {}).entries) '${e.key}': e.value?.toString()},
+      modes: {for (final e in (j['modes'] as Map? ?? const {}).entries) '${e.key}': '${e.value}'},
+    );
+  }
+
+  String? modeFor(String action) => modes[action];
+}
+
 class RequestDetail {
   final Job job;
   final int version;
@@ -228,8 +261,10 @@ class RequestDetail {
   final List<String> driverActions;
   final Counterpart? counterpart;
   final List<KvDocument> documents;
+  /// YCBS-03 Gói C (null khi máy chủ chưa bật số kiện).
+  final PacksInfo? packs;
   const RequestDetail({required this.job, required this.version, this.handoverCode, this.handoverHash, required this.lines,
-      required this.checkpoints, required this.driverActions, this.counterpart, this.documents = const []});
+      required this.checkpoints, required this.driverActions, this.counterpart, this.documents = const [], this.packs});
 
   factory RequestDetail.fromJson(Map j) {
     final req = Map<String, dynamic>.from(j['request'] as Map);
@@ -248,6 +283,7 @@ class RequestDetail {
       driverActions: (j['driver_actions'] as List? ?? const []).map((e) => '$e').toList(),
       counterpart: Counterpart.fromJson(j['counterpart']),
       documents: (j['documents'] as List? ?? const []).whereType<Map>().map(KvDocument.fromJson).toList(),
+      packs: PacksInfo.fromJson(j['packs']),
     );
   }
 

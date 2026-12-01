@@ -289,11 +289,22 @@ class _Lines extends StatelessWidget {
     return AppCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Danh mục hàng', style: AppTheme.sora(size: 15)),
+        // YCBS-03 Gói C: số kiện phải nhận (máy chủ tính; chỉ khi bật số kiện).
+        if (d.packs != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            d.packs!.expected == null
+                ? 'Số kiện: chưa tính được (thiếu quy cách: ${d.packs!.missing.join(', ')})'
+                : 'Số kiện phải nhận: ${d.packs!.expected} — ${d.packs!.text}',
+            style: AppTheme.manrope(size: 14, weight: FontWeight.w700, color: AppColors.brand),
+          ),
+        ],
         const SizedBox(height: 8),
         for (final l in d.lines) ...[
           Text('${l.productCode} · ${l.productName}', style: AppTheme.manrope(size: 14, weight: FontWeight.w700)),
           Text([
             '${d.job.leg == 1 && d.doc('tokhai') != null ? 'Đã xuất' : 'Yêu cầu'}: ${formatQty(l.qty)} ${l.unit ?? ''}',
+            if (d.packs != null) d.packs!.lines[l.id] ?? 'thiếu quy cách',
             if (l.lot != null) 'Lô ${l.lot}${l.expiredDate != null ? ' · HSD ${formatDate(l.expiredDate)}' : ''}',
             for (final s in steps)
               if (at[s]!.containsKey(l.id)) 'B$s: ${formatQty(at[s]![l.id])}',

@@ -141,6 +141,24 @@ class ActionFormState {
   /// [generatedHandoverCode]: chỉ khi máy chủ chưa có mã (môi trường thử chưa cấu hình khoá) — app sinh và gửi lên.
   String? shownHandoverCode;
   String? generatedHandoverCode;
+  /// YCBS-03 Gói C: số kiện thực nhận / thực giao (null = chưa nhập).
+  int? packsReceived;
+}
+
+/// YCBS-03 Gói C: cách nhập số kiện của thao tác — máy chủ quyết định (detail.packs.modes); null = không có ô số kiện.
+String? packsMode(ActionSpec spec, RequestDetail d) => d.packs?.modeFor(spec.name);
+
+/// Xác nhận nhanh theo kiện và số nhập khác số phải nhận (đã biết số phải nhận).
+bool packsMismatch(ActionSpec spec, RequestDetail d, ActionFormState s) {
+  final exp = d.packs?.expected;
+  return packsMode(spec, d) == 'quick' && exp != null && s.packsReceived != null && s.packsReceived != exp;
+}
+
+/// Có hiện bảng số từng dòng không: xác nhận nhanh khớp kiện thì ẩn (hệ thống tự ghi số từng dòng).
+bool showLines(ActionSpec spec, RequestDetail d, ActionFormState s) {
+  if (spec.lineMode == LineMode.none) return false;
+  if (packsMode(spec, d) != 'quick') return true;
+  return d.packs?.expected == null || s.packsReceived == null || packsMismatch(spec, d, s);
 }
 
 final _rng = Random.secure();
@@ -227,6 +245,25 @@ List<String> validateForm(ActionSpec spec, RequestDetail d, ActionFormState s, {
     }
   }
   if (spec.receiverName && s.receiverName.trim().isEmpty) errors.add('Nhập tên người nhận VNPOST');
+  // YCBS-03 Gói C: số kiện (máy chủ kiểm lại).
+  final mode = packsMode(spec, d);
+  if (mode == 'quick') {
+    final exp = d.packs?.expected;
+    if (s.packsReceived == null) {
+      errors.add('Nhập số kiện thực nhận');
+    } else if (s.packsReceived! < 0) {
+      errors.add('Số kiện không hợp lệ');
+    } else if (packsMismatch(spec, d, s)) {
+      if (spec.name == 'pick_up') {
+        errors.add('Số kiện thực nhận ${s.packsReceived} khác số kiện đã xuất $exp — bấm "Báo chênh lệch" để thủ kho điều chỉnh');
+      } else {
+        if (s.reason.trim().isEmpty) errors.add('Số kiện lệch (${s.packsReceived}/$exp): nhập lý do');
+        if (s.photos.isEmpty) errors.add('Số kiện lệch (${s.packsReceived}/$exp): chụp ít nhất 1 ảnh');
+      }
+    }
+  } else if (mode == 'count' && s.packsReceived != null && s.packsReceived! < 0) {
+    errors.add('Số kiện không hợp lệ');
+  }
   if (spec.gps == Need.required && (s.lat == null || s.lng == null)) errors.add('Chưa lấy được vị trí — bật GPS và thử lại');
   return errors;
 }
@@ -260,6 +297,8 @@ Map<String, dynamic> buildInput(ActionSpec spec, RequestDetail d, ActionFormStat
   if (spec.busTrip && s.busTrip.trim().isNotEmpty) input['bus_trip'] = s.busTrip.trim();
   if (spec.handoverCode && s.handoverCode.isNotEmpty) input['handover_code'] = s.handoverCode;
   if (s.generatedHandoverCode != null) input['handover_code'] = s.generatedHandoverCode;
+  // YCBS-03 Gói C: số kiện chỉ gửi khi máy chủ có cách nhập cho thao tác này (máy chủ cũ / chưa bật: không gửi).
+  if (packsMode(spec, d) != null && s.packsReceived != null) input['packs_received'] = s.packsReceived;
   return input;
 }
 
