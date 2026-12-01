@@ -289,14 +289,16 @@ class _Lines extends StatelessWidget {
     return AppCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Danh mục hàng', style: AppTheme.sora(size: 15)),
-        // YCBS-03 Gói C: số kiện phải nhận (máy chủ tính; chỉ khi bật số kiện).
+        // YCBS-03 Gói C: số kiện lấy từ Lilog; số kiện phải nhận (đếm) = tổng số kiện thực giao (chỉ khi bật số kiện).
         if (d.packs != null) ...[
           const SizedBox(height: 6),
+          if (d.packs!.expected != null)
+            Text('Số kiện phải nhận: ${d.packs!.expected}',
+                style: AppTheme.manrope(size: 14, weight: FontWeight.w700, color: AppColors.brand)),
           Text(
-            d.packs!.expected == null
-                ? 'Số kiện: chưa tính được (thiếu quy cách: ${d.packs!.missing.join(', ')})'
-                : 'Số kiện phải nhận: ${d.packs!.expected} — ${d.packs!.text}',
-            style: AppTheme.manrope(size: 14, weight: FontWeight.w700, color: AppColors.brand),
+            'Số kiện (Lilog): ${d.packs!.totalText.isEmpty ? '—' : d.packs!.totalText}'
+            '${d.packs!.missing.isNotEmpty ? ' · ${d.packs!.missingText}: ${d.packs!.missing.join(', ')}' : ''}',
+            style: AppTheme.manrope(size: 13, color: d.packs!.missing.isNotEmpty ? AppColors.red : AppColors.secondary),
           ),
         ],
         const SizedBox(height: 8),
@@ -304,7 +306,7 @@ class _Lines extends StatelessWidget {
           Text('${l.productCode} · ${l.productName}', style: AppTheme.manrope(size: 14, weight: FontWeight.w700)),
           Text([
             '${d.job.leg == 1 && d.doc('tokhai') != null ? 'Đã xuất' : 'Yêu cầu'}: ${formatQty(l.qty)} ${l.unit ?? ''}',
-            if (d.packs != null) d.packs!.lines[l.id] ?? 'thiếu quy cách',
+            if (d.packs != null && (d.packs!.lines[l.id] ?? '').isNotEmpty) 'Số kiện ${d.packs!.lines[l.id]}',
             if (l.lot != null) 'Lô ${l.lot}${l.expiredDate != null ? ' · HSD ${formatDate(l.expiredDate)}' : ''}',
             for (final s in steps)
               if (at[s]!.containsKey(l.id)) 'B$s: ${formatQty(at[s]![l.id])}',

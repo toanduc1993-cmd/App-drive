@@ -247,7 +247,7 @@ List<String> validateForm(ActionSpec spec, RequestDetail d, ActionFormState s, {
   if (spec.receiverName && s.receiverName.trim().isEmpty) errors.add('Nhập tên người nhận VNPOST');
   // YCBS-03 Gói C: số kiện (máy chủ kiểm lại).
   final mode = packsMode(spec, d);
-  if (mode == 'quick') {
+  if (mode == 'quick' && d.packs?.expected != null) {
     final exp = d.packs?.expected;
     if (s.packsReceived == null) {
       errors.add('Nhập số kiện thực nhận');
@@ -255,13 +255,13 @@ List<String> validateForm(ActionSpec spec, RequestDetail d, ActionFormState s, {
       errors.add('Số kiện không hợp lệ');
     } else if (packsMismatch(spec, d, s)) {
       if (spec.name == 'pick_up') {
-        errors.add('Số kiện thực nhận ${s.packsReceived} khác số kiện đã xuất $exp — bấm "Báo chênh lệch" để thủ kho điều chỉnh');
+        errors.add('Số kiện thực nhận ${s.packsReceived} khác tổng số kiện thực giao $exp — bấm "Báo chênh lệch" để thủ kho điều chỉnh');
       } else {
         if (s.reason.trim().isEmpty) errors.add('Số kiện lệch (${s.packsReceived}/$exp): nhập lý do');
         if (s.photos.isEmpty) errors.add('Số kiện lệch (${s.packsReceived}/$exp): chụp ít nhất 1 ảnh');
       }
     }
-  } else if (mode == 'count' && s.packsReceived != null && s.packsReceived! < 0) {
+  } else if (mode != null && s.packsReceived != null && s.packsReceived! < 0) {
     errors.add('Số kiện không hợp lệ');
   }
   if (spec.gps == Need.required && (s.lat == null || s.lng == null)) errors.add('Chưa lấy được vị trí — bật GPS và thử lại');

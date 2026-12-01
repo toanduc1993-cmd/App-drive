@@ -1,5 +1,6 @@
 // YCBS-03 Gói C — số kiện trên ứng dụng (xecakhovan/docs/xeca/spec/SPEC-ycbs03-goi-C-so-kien.md).
-// Tệp mẫu test/fixtures/goi-c/detail_b9_packs.json: chi tiết yêu cầu có phần "packs" do máy chủ tính (lib/packs.js view) —
+// Số kiện LẤY TỪ LILOG (quyết định 01/12/2026 lần 2). Tệp mẫu test/fixtures/goi-c/detail_b9_packs.json: chi tiết yêu cầu có phần "packs"
+// do máy chủ dựng (lib/packs.js view) —
 // kiểm thử XECA (test_packs.js) so phần này với hàm máy chủ khi chạy cạnh ứng dụng.
 import 'dart:convert';
 import 'dart:io';
@@ -28,12 +29,25 @@ void main() {
   group('Số kiện — hiển thị và xác nhận nhanh theo kiện', () {
     final spec = actionSpecs['receive_handover']!;
 
-    test('tiêu chí 1: dòng 25 chai hiện "2 thùng + 1 chai", phải nhận 3 kiện (2 thùng + 1 kiện gom lẻ)', () {
+    test('tiêu chí 1: số kiện Lilog hiện nguyên (1,67; 0,42; tổng 2,09); phải nhận theo tổng số kiện thực giao 3', () {
       final d = detailOf(fixture());
-      expect(d.packs!.lines['l1'], '2 thùng + 1 chai');
-      expect(d.packs!.expected, 3);
-      expect(d.packs!.text, '3 kiện (2 thùng + 1 kiện gom lẻ)');
+      expect([d.packs!.lines['l1'], d.packs!.lines['l2'], d.packs!.totalText], ['1,67', '0,42', '2,09']);
+      expect([d.packs!.handover, d.packs!.expected], [3, 3]);
       expect(packsMode(spec, d), 'quick');
+    });
+
+    test('không có tổng số kiện thực giao: không xác nhận nhanh — bảng từng dòng hiện, không bắt nhập số kiện', () {
+      final j = fixture();
+      (j['packs'] as Map<String, dynamic>)
+        ..['handover'] = null
+        ..['expected'] = null;
+      final d = detailOf(j);
+      final s = initialState(spec, d)
+        ..handoverCode = '123456'
+        ..photos.add(const Photo('/a/hang.jpg', 'goods'));
+      expect(showLines(spec, d, s), isTrue);
+      expect(validateForm(spec, d, s), isEmpty);
+      expect(buildInput(spec, d, s)['lines'], [{'request_line': 'l1', 'qty': 20}, {'request_line': 'l2', 'qty': 5}]);
     });
 
     test('tiêu chí 2: bước 9 nhập đúng 3 kiện -> ẩn bảng từng dòng, gửi số kiện và số từng dòng = số phải nhận', () {
@@ -46,7 +60,7 @@ void main() {
       expect(validateForm(spec, d, s), isEmpty);
       final input = buildInput(spec, d, s);
       expect(input['packs_received'], 3);
-      expect(input['lines'], [{'request_line': 'l1', 'qty': 25}]);
+      expect(input['lines'], [{'request_line': 'l1', 'qty': 20}, {'request_line': 'l2', 'qty': 5}]);
     });
 
     test('tiêu chí 2: nhập 2 kiện -> hiện bảng từng dòng, bắt buộc lý do và ảnh', () {
@@ -61,10 +75,11 @@ void main() {
       s
         ..reason = 'Thiếu 1 kiện gom lẻ'
         ..photos.add(const Photo('/a/hang.jpg', 'goods'));
-      s.lines['l1'] = LineEntry(24, 'Thiếu 1 chai');
+      s.lines['l2'] = LineEntry(4, 'Thiếu 1 chai');
       expect(validateForm(spec, d, s), isEmpty);
       final input = buildInput(spec, d, s);
-      expect([input['packs_received'], input['reason'], input['lines']], [2, 'Thiếu 1 kiện gom lẻ', [{'request_line': 'l1', 'qty': 24, 'reason': 'Thiếu 1 chai'}]]);
+      expect([input['packs_received'], input['reason'], input['lines']],
+          [2, 'Thiếu 1 kiện gom lẻ', [{'request_line': 'l1', 'qty': 20}, {'request_line': 'l2', 'qty': 4, 'reason': 'Thiếu 1 chai'}]]);
     });
 
     test('bước 7: lệch kiện -> không xác nhận, chỉ dẫn "Báo chênh lệch"', () {
@@ -74,7 +89,7 @@ void main() {
       final d = detailOf(j);
       final pick = actionSpecs['pick_up']!;
       final s = initialState(pick, d)..packsReceived = 2;
-      expect(validateForm(pick, d, s), contains('Số kiện thực nhận 2 khác số kiện đã xuất 3 — bấm "Báo chênh lệch" để thủ kho điều chỉnh'));
+      expect(validateForm(pick, d, s), contains('Số kiện thực nhận 2 khác tổng số kiện thực giao 3 — bấm "Báo chênh lệch" để thủ kho điều chỉnh'));
     });
 
     test('tiêu chí 3: bước 18 vẫn nhập từng dòng, thêm ô số kiện thực giao (không bắt buộc)', () {

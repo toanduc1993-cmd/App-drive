@@ -7,23 +7,34 @@
     "version": 9,
     "meta": {
       "packs": {
-        "loose": 1,
-        "loose_source": "lilog",
-        "loose_by": "Lilog"
+        "handover": 3,
+        "handover_source": "lilog",
+        "handover_by": "thủ kho (Lilog)"
       }
     }
   },
   "lines": [
     {
       "id": "l1",
-      "source_line_id": "501:L25:2027-12-31",
+      "source_line_id": "126:110:2027-11-30",
       "product_code": "NUOC500",
       "product_name": "Nước suối 500ml",
-      "unit": "chai",
-      "qty": 25,
-      "pack_size": 12,
-      "lot": "L25",
-      "expired_date": "2027-12-31"
+      "unit": "CHAI",
+      "qty": 20,
+      "qty_box": 1.67,
+      "lot": "110",
+      "expired_date": "2027-11-30"
+    },
+    {
+      "id": "l2",
+      "source_line_id": "126:125:2027-05-31",
+      "product_code": "NUOC500",
+      "product_name": "Nước suối 500ml",
+      "unit": "CHAI",
+      "qty": 5,
+      "qty_box": 0.42,
+      "lot": "125",
+      "expired_date": "2027-05-31"
     }
   ],
   "checkpoints": [
@@ -41,7 +52,11 @@
       "lines": [
         {
           "request_line": "l1",
-          "qty": 25
+          "qty": 20
+        },
+        {
+          "request_line": "l2",
+          "qty": 5
         }
       ]
     }
@@ -62,25 +77,21 @@
   },
   "packs": {
     "enabled": true,
-    "boxes": 2,
-    "loose": 1,
-    "computed": 3,
-    "total": 3,
-    "overridden": false,
-    "text": "3 kiện (2 thùng + 1 kiện gom lẻ)",
+    "total": 2.09,
+    "total_text": "2,09",
+    "missing": [],
+    "missing_text": "",
+    "lines": {
+      "l1": "1,67",
+      "l2": "0,42"
+    },
+    "handover": 3,
+    "handover_by": "thủ kho (Lilog)",
+    "handover_source": "lilog",
     "expected": 3,
     "last_received": {
       "action": "pick_up",
       "received": 3
-    },
-    "missing": [],
-    "has_rest": true,
-    "loose_by": "Lilog",
-    "loose_source": "lilog",
-    "total_by": null,
-    "total_reason": null,
-    "lines": {
-      "l1": "2 thùng + 1 chai"
     },
     "modes": {
       "pick_up": "quick",
