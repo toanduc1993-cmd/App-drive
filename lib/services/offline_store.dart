@@ -35,7 +35,55 @@ class OfflineStore {
   }
 
   static Future<void> saveDetail(String account, String id, Map<String, dynamic> detail) =>
-      _put(_detailKey(account, id), detail);
+      _put(_detailKey(account, id), isClosed(detail) ? scrubPhones(detail) : detail);
+
+  /// Trạng thái đã đóng (máy chủ: state-machine.js TERMINAL_STATUSES).
+  static const closedStatuses = ['closed', 'completed', 'archived', 'cancelled', 'rejected', 'handover_refused', 'returned'];
+
+  static bool isClosed(Map detail) {
+    final req = detail['request'];
+    return req is Map && closedStatuses.contains('${req['status']}');
+  }
+
+  /// YCBS-03 đợt 3, Gói D (mục 6.2.3): đơn đóng thì không giữ số điện thoại trên máy — bỏ mọi số trong chi tiết đã lưu
+  /// (khối người nhận / người giao, người nhận tại bến cũ, điểm giao).
+  static Map<String, dynamic> scrubPhones(Map detail) {
+    final out = Map<String, dynamic>.from(jsonDecode(jsonEncode(detail)) as Map);
+    void drop(Object? m, List<String> keys) {
+      if (m is Map) {
+        for (final k in keys) {
+          m.remove(k);
+        }
+      }
+    }
+    final rb = out['receiver_block'];
+    if (rb is Map) {
+      drop(rb['receiver'], ['phone']);
+      drop(rb['deliverer'], ['phone']);
+    }
+    drop(out['counterpart'], ['phone']);
+    final req = out['request'];
+    if (req is Map) {
+      req.remove('receiver_phone');
+      drop(req['drop_point'], ['contact_phone', 'contact']);
+    }
+    return out;
+  }
+
+  /// Đơn vừa đóng (thấy trong danh sách "đã xong"): xoá số điện thoại khỏi chi tiết đã lưu trước đó, kể cả khi mất mạng.
+  static Future<int> scrubClosed(String account, Iterable<String> ids) async {
+    var n = 0;
+    for (final id in ids) {
+      final v = await _get(_detailKey(account, id));
+      if (v == null || v.data is! Map) continue;
+      final m = Map<String, dynamic>.from(v.data as Map);
+      final req = m['request'];
+      if (req is Map) req['status'] = closedStatuses.contains('${req['status']}') ? req['status'] : 'closed';
+      await _put(_detailKey(account, id), scrubPhones(m));
+      n++;
+    }
+    return n;
+  }
 
   static Future<({DateTime at, Map<String, dynamic> detail})?> loadDetail(String account, String id) async {
     final v = await _get(_detailKey(account, id));

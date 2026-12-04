@@ -406,7 +406,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
         if (match)
           Text('Khớp số kiện — số từng dòng tự ghi bằng số phải nhận.', style: AppTheme.manrope(size: 13, color: AppColors.secondary)),
         if (mismatch && spec.name == 'pick_up')
-          Text('Lệch số kiện — không xác nhận. Bấm "Báo chênh lệch" để thủ kho điều chỉnh trên Lilog.',
+          Text('Lệch số kiện — không xác nhận. Bấm "Báo thiếu hàng" để thủ kho điều chỉnh trên Lilog.',
               style: AppTheme.manrope(size: 13, color: AppColors.red)),
         if (mismatch && spec.name != 'pick_up')
           Text('Lệch số kiện — nhập lý do, chụp ảnh và nhập số thực nhận từng dòng để lập biên bản chênh lệch.',

@@ -39,13 +39,13 @@ void main() {
       expect(errors.any((e) => e.contains('thủ kho BTCOM xác nhận')), isFalse);
     });
 
-    test('pick_up: lệch số thì không xác nhận được — chuyển sang báo chênh lệch', () {
+    test('pick_up: lệch số thì không xác nhận được — chuyển sang báo thiếu hàng', () {
       final spec = actionSpecs['pick_up']!;
       final d = detail(documents: [tokhai]);
       final s = initialState(spec, d)
         ..lines['l2']!.qty = 9
         ..photos.addAll(const [Photo('/a.jpg', 'goods'), Photo('/b.jpg', 'tokhai')]);
-      expect(validateForm(spec, d, s), contains('Số thực nhận khác số đã xuất — bấm "Báo chênh lệch" để thủ kho điều chỉnh'));
+      expect(validateForm(spec, d, s), contains('Số thực nhận khác số đã xuất — bấm "Báo thiếu hàng" để thủ kho điều chỉnh'));
     });
 
     test('pick_up hợp lệ dựng đúng input gửi server (không confirm_method / confirm_by)', () {

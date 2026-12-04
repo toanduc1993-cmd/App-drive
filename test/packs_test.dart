@@ -82,14 +82,14 @@ void main() {
           [2, 'Thiếu 1 kiện gom lẻ', [{'request_line': 'l1', 'qty': 20}, {'request_line': 'l2', 'qty': 4, 'reason': 'Thiếu 1 chai'}]]);
     });
 
-    test('bước 7: lệch kiện -> không xác nhận, chỉ dẫn "Báo chênh lệch"', () {
+    test('bước 7: lệch kiện -> không xác nhận, chỉ dẫn "Báo thiếu hàng"', () {
       final j = fixture();
       (j['request'] as Map)['status'] = 'hn_accepted';
       j['driver_actions'] = ['pick_up', 'report_pickup_diff'];
       final d = detailOf(j);
       final pick = actionSpecs['pick_up']!;
       final s = initialState(pick, d)..packsReceived = 2;
-      expect(validateForm(pick, d, s), contains('Số kiện thực nhận 2 khác tổng số kiện thực giao 3 — bấm "Báo chênh lệch" để thủ kho điều chỉnh'));
+      expect(validateForm(pick, d, s), contains('Số kiện thực nhận 2 khác tổng số kiện thực giao 3 — bấm "Báo thiếu hàng" để thủ kho điều chỉnh'));
     });
 
     test('tiêu chí 3: bước 18 vẫn nhập từng dòng, thêm ô số kiện thực giao (không bắt buộc)', () {

@@ -44,7 +44,12 @@ class JobDetailScreen extends ConsumerWidget {
               if (d.driverActions.isEmpty && AppConfig.instance.multiAccountEnabled) _SwitchHint(requestId: requestId),
               _PendingSync(requestId: requestId),
               _Header(d: d),
-              if (d.job.leg == 1 && d.counterpart != null && !d.counterpart!.isEmpty) ...[
+              // YCBS-03 đợt 3, Gói D: máy chủ có khối người nhận (bật xeca-khovan.receiver.enabled) thì dùng khối này cho mọi chặng;
+              // máy chủ chưa bật / bản cũ thì giữ nguyên thẻ "Người nhận tại bến" như 1.2.0 trước đây.
+              if (d.receiverBlock != null) ...[
+                const SizedBox(height: 12),
+                ReceiverCard(requestId: requestId, b: d.receiverBlock!),
+              ] else if (d.job.leg == 1 && d.counterpart != null && !d.counterpart!.isEmpty) ...[
                 const SizedBox(height: 12),
                 _Counterpart(requestId: requestId, c: d.counterpart!),
               ],
@@ -225,6 +230,100 @@ class _CounterpartState extends State<_Counterpart> {
               onPressed: () => launchUrl(Uri(scheme: 'tel', path: c.phone!.replaceAll(RegExp(r'[^0-9+]'), ''))),
             ),
         ]),
+      ]),
+    );
+  }
+}
+
+/// YCBS-03 đợt 3, Gói D (mục 6.2): khối người nhận và người giao của chặng (máy chủ: lib/receiver.js). Số điện thoại chỉ có khi máy chủ
+/// cho xem (tài xế được giao, đơn chưa đóng); đơn đóng thì chi tiết lưu trên máy đã bỏ số (OfflineStore.scrubPhones).
+/// Người nhận đổi sau lần xem trước (changed_at mới hơn) thì hiện băng "Người nhận đã thay đổi" đến khi bấm "Đã xem".
+class ReceiverCard extends StatefulWidget {
+  const ReceiverCard({super.key, required this.requestId, required this.b});
+  final String requestId;
+  final ReceiverBlock b;
+  @override
+  State<ReceiverCard> createState() => _ReceiverCardState();
+}
+
+class _ReceiverCardState extends State<ReceiverCard> {
+  bool _changed = false;
+
+  String get _key => AppConfig.instance.ns('receiver_seen:${widget.requestId}');
+
+  @override
+  void initState() {
+    super.initState();
+    _check();
+  }
+
+  Future<void> _check() async {
+    final at = widget.b.changedAt;
+    if (at == null) return;
+    final p = await SharedPreferences.getInstance();
+    final seen = DateTime.tryParse(p.getString(_key) ?? '');
+    if (seen == null) {
+      await p.setString(_key, at.toIso8601String()); // lần xem đầu: chưa có gì để so
+      return;
+    }
+    if (at.isAfter(seen) && mounted) setState(() => _changed = true);
+  }
+
+  Future<void> _ack() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_key, widget.b.changedAt!.toIso8601String());
+    if (mounted) setState(() => _changed = false);
+  }
+
+  Widget _person(ReceiverPerson r) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(r.title, style: AppTheme.sora(size: 15)),
+        const SizedBox(height: 6),
+        Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(r.name.isEmpty ? '—' : r.name, style: AppTheme.manrope(size: 15, weight: FontWeight.w700)),
+              if ((r.person ?? '').isNotEmpty) Text('Người nhận: ${r.person}', style: AppTheme.manrope(size: 14)),
+              if ((r.phone ?? '').isNotEmpty) Text(r.phone!, style: AppTheme.manrope(size: 14)),
+              if ((r.address ?? '').isNotEmpty) Text(r.address!, style: AppTheme.manrope(size: 13)),
+              if ((r.time ?? '').isNotEmpty) Text('Hẹn: ${formatDateTime(r.time)}', style: AppTheme.manrope(size: 13)),
+              if ((r.note ?? '').isNotEmpty) Text(r.note!, style: AppTheme.manrope(size: 13, color: AppColors.secondary)),
+            ]),
+          ),
+          if ((r.phone ?? '').isNotEmpty)
+            IconButton.filledTonal(
+              tooltip: 'Gọi',
+              icon: const Icon(Icons.call),
+              onPressed: () => launchUrl(Uri(scheme: 'tel', path: r.phone!.replaceAll(RegExp(r'[^0-9+]'), ''))),
+            ),
+        ]),
+      ]);
+
+  @override
+  Widget build(BuildContext context) {
+    final b = widget.b;
+    return AppCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (_changed)
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+            decoration: BoxDecoration(color: AppColors.tintAmber, borderRadius: BorderRadius.circular(10)),
+            child: Row(children: [
+              Expanded(child: Text('Người nhận đã thay đổi', style: AppTheme.manrope(size: 14, weight: FontWeight.w800, color: AppColors.amber))),
+              TextButton(onPressed: _ack, child: const Text('Đã xem')),
+            ]),
+          ),
+        if (b.missing)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text('Chưa đủ họ tên và số điện thoại người nhận — báo Vận hành XECA',
+                style: AppTheme.manrope(size: 13.5, weight: FontWeight.w700, color: AppColors.amber)),
+          ),
+        _person(b.receiver),
+        if (b.deliverer != null && b.deliverer!.name.isNotEmpty) ...[
+          const Divider(height: 20),
+          _person(b.deliverer!),
+        ],
       ]),
     );
   }

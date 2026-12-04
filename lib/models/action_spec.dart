@@ -38,7 +38,7 @@ class ActionSpec {
   final bool danger;
   /// b4: chuyến xe khách (tuỳ chọn, ≤ 50 ký tự).
   final bool busTrip;
-  /// b7 pick_up: số thực nhận phải bằng số đã xuất — lệch thì dùng "Báo chênh lệch" (YCBS-01 §5.3).
+  /// b7 pick_up: số thực nhận phải bằng số đã xuất — thiếu thì dùng "Báo thiếu hàng" (YCBS-01 §5.3; YCBS-03 Gói J mục 8.3).
   final bool noDiff;
   /// b7 report_pickup_diff: phải có ít nhất một dòng lệch.
   final bool requireDiff;
@@ -70,11 +70,14 @@ const actionSpecs = <String, ActionSpec>{
   // b7 (YCBS-01 §5.3): thủ kho xuất kho trên Lilog và in tờ khai trước; tài xế xác nhận sau cùng, số phải khớp số đã xuất.
   'pick_up': ActionSpec(name: 'pick_up', step: 7, title: 'Nhận hàng tại kho tổng', button: 'Xác nhận đã nhận hàng',
       hint: 'Đếm từng lô cùng thủ kho BTCOM. Đối chiếu số tờ khai trên màn hình với tờ khai giấy. '
-          'Chụp hàng đã lên xe và tờ khai đã ký. Lệch số: bấm "Báo chênh lệch", không xác nhận.',
+          'Chụp hàng đã lên xe và tờ khai đã ký. Thiếu hàng: bấm "Báo thiếu hàng", không xác nhận.',
       lineMode: LineMode.editable, allowPhotos: true, requiredPhotoKinds: ['goods', 'tokhai'], noDiff: true, needsDoc: 'tokhai'),
-  'report_pickup_diff': ActionSpec(name: 'report_pickup_diff', step: 7, title: 'Báo chênh lệch tại kho tổng',
-      button: 'Gửi báo chênh lệch',
-      hint: 'Ghi số thực nhận từng lô và lý do, chụp ảnh. Thủ kho sẽ nhập lại phần chênh trên Lilog và in tờ khai mới.',
+  // YCBS-03 Gói J (mục 8.3, phần ứng dụng — đợt 3): đổi tên "Báo chênh lệch" thành "Báo thiếu hàng" và lời nhắc mới. Cùng hành động
+  // report_pickup_diff, máy chủ quyết định gửi sự kiện báo thiếu sang Lilog hay để thủ kho làm tay.
+  'report_pickup_diff': ActionSpec(name: 'report_pickup_diff', step: 7, title: 'Báo thiếu hàng tại kho tổng',
+      button: 'Gửi báo thiếu hàng',
+      hint: 'Ghi số thực nhận từng lô (ít hơn số đã xuất) và lý do, chụp ảnh. Lilog nhập lại phần thiếu và in tờ khai mới; '
+          'chờ tờ khai mới rồi xác nhận nhận hàng. Nhận nhiều hơn số đã xuất: báo thủ kho xử lý.',
       lineMode: LineMode.editable, allowPhotos: true, requireDiff: true, requirePhoto: true),
   'request_handover': ActionSpec(name: 'request_handover', step: 8, title: 'Yêu cầu bàn giao tại bến',
       button: 'Gửi yêu cầu bàn giao', reason: Need.optional,
@@ -217,7 +220,7 @@ List<String> validateForm(ActionSpec spec, RequestDetail d, ActionFormState s, {
       if (e.value.qty != r && e.value.reason.trim().isEmpty && !spec.noDiff) errors.add('$name: lệch so với ${_fmt(r)}, nhập lý do');
     }
   }
-  if (spec.noDiff && hasDiff(spec, d, s)) errors.add('Số thực nhận khác số đã xuất — bấm "Báo chênh lệch" để thủ kho điều chỉnh');
+  if (spec.noDiff && hasDiff(spec, d, s)) errors.add('Số thực nhận khác số đã xuất — bấm "Báo thiếu hàng" để thủ kho điều chỉnh');
   if (spec.requireDiff && !hasDiff(spec, d, s)) errors.add('Không có dòng nào lệch số đã xuất');
   if (spec.requirePhoto && s.photos.isEmpty) errors.add('Chụp ít nhất 1 ảnh');
   if (s.photos.length > 10) errors.add('Tối đa 10 ảnh mỗi thao tác');
@@ -255,7 +258,7 @@ List<String> validateForm(ActionSpec spec, RequestDetail d, ActionFormState s, {
       errors.add('Số kiện không hợp lệ');
     } else if (packsMismatch(spec, d, s)) {
       if (spec.name == 'pick_up') {
-        errors.add('Số kiện thực nhận ${s.packsReceived} khác tổng số kiện thực giao $exp — bấm "Báo chênh lệch" để thủ kho điều chỉnh');
+        errors.add('Số kiện thực nhận ${s.packsReceived} khác tổng số kiện thực giao $exp — bấm "Báo thiếu hàng" để thủ kho điều chỉnh');
       } else {
         if (s.reason.trim().isEmpty) errors.add('Số kiện lệch (${s.packsReceived}/$exp): nhập lý do');
         if (s.photos.isEmpty) errors.add('Số kiện lệch (${s.packsReceived}/$exp): chụp ít nhất 1 ảnh');

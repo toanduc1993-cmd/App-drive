@@ -39,6 +39,8 @@ final jobsProvider = FutureProvider.autoDispose.family<List<Job>, String>((ref, 
       ];
       await OfflineStore.saveJobs(account, filter, merged);
       if (filter == 'active') unawaited(_prefetch(api, account, merged));
+      // YCBS-03 đợt 3, Gói D (mục 6.2.3): đơn đã xong -> xoá số điện thoại trong chi tiết đã lưu trên máy.
+      if (filter == 'done') unawaited(OfflineStore.scrubClosed(account, merged.map((j) => '${j['id']}')));
       return merged.map(Job.fromJson).toList();
     }
     return raw.map(Job.fromJson).toList();

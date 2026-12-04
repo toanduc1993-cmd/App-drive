@@ -1,0 +1,72 @@
+{
+  "leg1_xeca_driver": {
+    "receiver": {
+      "kind": "partner_driver",
+      "title": "Người nhận tại bến (tài xế đối tác)",
+      "name": "Phạm Văn Đức (Sao Nghệ)",
+      "phone": "0901000020",
+      "address": "Bến xe Bắc Vinh",
+      "time": "2026-12-05T02:00:00.000Z"
+    },
+    "missing": false,
+    "phone_visible": true,
+    "changed_at": "2026-12-04T03:00:00.000Z"
+  },
+  "leg1_partner_driver": {
+    "receiver": {
+      "kind": "hub",
+      "title": "Kho trung chuyển nhận hàng",
+      "name": "Kho Nghi Lộc",
+      "person": "Chị Mai",
+      "phone": "0238000111",
+      "address": "Nghi Lộc, Nghệ An"
+    },
+    "deliverer": {
+      "title": "Người giao tại bến (tài xế XECA)",
+      "name": "Nguyễn Văn Hải (XECA)",
+      "phone": "0901000019"
+    },
+    "missing": false,
+    "phone_visible": true,
+    "changed_at": null
+  },
+  "leg1_missing": {
+    "receiver": {
+      "kind": "btcom_input",
+      "title": "Người nhận tại bến (BTCOM nhập, chưa gán tài xế đối tác)",
+      "name": "Anh Nam (BTCOM nhập)",
+      "phone": "",
+      "note": "",
+      "address": "Bến xe Bắc Vinh",
+      "time": "2026-12-05T02:00:00.000Z"
+    },
+    "missing": true,
+    "phone_visible": true,
+    "changed_at": null
+  },
+  "leg2_post": {
+    "receiver": {
+      "kind": "post",
+      "title": "Người nhận tại bưu điện",
+      "name": "Lê Văn Nam",
+      "phone": "0912345678",
+      "address": "Bưu điện TP Vinh · 2 Nguyễn Thị Minh Khai",
+      "note": "Giờ hành chính"
+    },
+    "missing": false,
+    "phone_visible": true,
+    "changed_at": "2026-12-04T03:00:00.000Z"
+  },
+  "leg2_closed": {
+    "receiver": {
+      "kind": "post",
+      "title": "Người nhận tại bưu điện",
+      "name": "Lê Văn Nam",
+      "address": "Bưu điện TP Vinh · 2 Nguyễn Thị Minh Khai",
+      "note": "Giờ hành chính"
+    },
+    "missing": false,
+    "phone_visible": false,
+    "changed_at": null
+  }
+}

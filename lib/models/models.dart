@@ -205,6 +205,41 @@ class Counterpart {
       : null;
 }
 
+/// YCBS-03 đợt 3, Gói D: một người trong khối người nhận / người giao (máy chủ: lib/receiver.js). Số điện thoại chỉ có khi được xem.
+class ReceiverPerson {
+  final String kind; // partner_driver | btcom_input | hub | post | deliverer
+  final String title;
+  final String name;
+  final String? person;
+  final String? phone;
+  final String? address;
+  final String? time;
+  final String? note;
+  const ReceiverPerson({required this.kind, required this.title, required this.name, this.person, this.phone, this.address, this.time, this.note});
+  static ReceiverPerson? fromJson(Object? j, {String kind = ''}) {
+    if (j is! Map) return null;
+    String? s(String k) => (j[k] == null || '${j[k]}'.isEmpty) ? null : '${j[k]}';
+    return ReceiverPerson(kind: s('kind') ?? kind, title: s('title') ?? '', name: s('name') ?? '', person: s('person'), phone: s('phone'),
+        address: s('address'), time: s('time'), note: s('note'));
+  }
+}
+
+/// YCBS-03 đợt 3, Gói D: khối "Người nhận" (mọi chặng) và "Người giao" (chặng 1, tài xế đối tác) — null khi máy chủ chưa bật.
+class ReceiverBlock {
+  final ReceiverPerson receiver;
+  final ReceiverPerson? deliverer;
+  final bool missing;
+  final DateTime? changedAt;
+  const ReceiverBlock({required this.receiver, this.deliverer, this.missing = false, this.changedAt});
+  static ReceiverBlock? fromJson(Object? j) {
+    if (j is! Map) return null;
+    final r = ReceiverPerson.fromJson(j['receiver']);
+    if (r == null) return null;
+    return ReceiverBlock(receiver: r, deliverer: ReceiverPerson.fromJson(j['deliverer'], kind: 'deliverer'), missing: j['missing'] == true,
+        changedAt: DateTime.tryParse('${j['changed_at'] ?? ''}'));
+  }
+}
+
 /// Chứng từ (SPEC-ycbs01 T3): tờ khai (KV1), phiếu xuất kho PX (KV2), biên bản chênh lệch.
 class KvDocument {
   final String kind; // tokhai | px | bbcl
@@ -266,8 +301,10 @@ class RequestDetail {
   final List<KvDocument> documents;
   /// YCBS-03 Gói C (null khi máy chủ chưa bật số kiện).
   final PacksInfo? packs;
+  /// YCBS-03 đợt 3, Gói D (null khi máy chủ chưa bật khối người nhận — dùng khối cũ [counterpart]).
+  final ReceiverBlock? receiverBlock;
   const RequestDetail({required this.job, required this.version, this.handoverCode, this.handoverHash, required this.lines,
-      required this.checkpoints, required this.driverActions, this.counterpart, this.documents = const [], this.packs});
+      required this.checkpoints, required this.driverActions, this.counterpart, this.documents = const [], this.packs, this.receiverBlock});
 
   factory RequestDetail.fromJson(Map j) {
     final req = Map<String, dynamic>.from(j['request'] as Map);
@@ -287,6 +324,7 @@ class RequestDetail {
       counterpart: Counterpart.fromJson(j['counterpart']),
       documents: (j['documents'] as List? ?? const []).whereType<Map>().map(KvDocument.fromJson).toList(),
       packs: PacksInfo.fromJson(j['packs']),
+      receiverBlock: ReceiverBlock.fromJson(j['receiver_block']),
     );
   }
 
