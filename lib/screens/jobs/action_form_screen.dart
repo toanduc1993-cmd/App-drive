@@ -98,13 +98,13 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
   }
 
   Future<void> _pickTime() async {
-    final now = DateTime.now();
-    final init = _s.pickupTime ?? now.add(const Duration(hours: 5));
+    final r = pickupPickerRange(DateTime.now(), picked: _s.pickupTime, requestedDate: widget.detail.job.requestedDate);
+    final init = r.initial;
     final date = await showDatePicker(
       context: context,
       initialDate: init,
-      firstDate: now,
-      lastDate: now.add(const Duration(days: 30)),
+      firstDate: r.first,
+      lastDate: r.last,
     );
     if (date == null || !mounted) return;
     final time = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(init));

@@ -62,7 +62,7 @@ class ActionSpec {
 
 const actionSpecs = <String, ActionSpec>{
   'schedule': ActionSpec(name: 'schedule', step: 4, title: 'Chốt lịch nhận hàng tại bến', button: 'Chốt lịch',
-      hint: 'Chọn giờ có mặt tại điểm bàn giao ở bến (sau thời điểm chốt ít nhất 4 giờ) và chuyến xe khách nếu đã biết.',
+      hint: 'Chọn giờ có mặt tại điểm bàn giao ở bến và chuyến xe khách nếu đã biết.',
       pickupTime: true, busTrip: true, reason: Need.optional),
   'accept_hn': ActionSpec(name: 'accept_hn', step: 6, title: 'Nhận việc', button: 'Nhận việc', confirmOnly: true),
   'decline_hn': ActionSpec(name: 'decline_hn', step: 6, title: 'Từ chối việc', button: 'Từ chối',
@@ -177,17 +177,30 @@ bool hasDiff(ActionSpec spec, RequestDetail d, ActionFormState s) {
   return s.lines.entries.any((e) => e.value.qty != ref[e.key]);
 }
 
+/// Ô chọn ngày nhận ở bước 4 (20/12/2026): cho chọn từ 7 ngày trước tới 60 ngày sau hôm nay; gợi ý mặc định là giờ đã chọn,
+/// nếu chưa chọn thì ngày mong muốn của đơn (giữ giờ phút hiện tại), không có ngày mong muốn thì hiện tại. Không cộng thêm giờ.
+({DateTime first, DateTime last, DateTime initial}) pickupPickerRange(DateTime now, {DateTime? picked, String? requestedDate}) {
+  final today = DateTime(now.year, now.month, now.day);
+  final first = today.subtract(const Duration(days: 7));
+  final last = DateTime(today.year, today.month, today.day + 60, 23, 59);
+  DateTime initial = picked ?? now;
+  if (picked == null && requestedDate != null && requestedDate.length >= 10) {
+    final want = DateTime.tryParse(requestedDate.substring(0, 10));
+    if (want != null) initial = DateTime(want.year, want.month, want.day, now.hour, now.minute);
+  }
+  if (initial.isBefore(first)) initial = DateTime(first.year, first.month, first.day, initial.hour, initial.minute);
+  if (initial.isAfter(last)) initial = DateTime(last.year, last.month, last.day, initial.hour, initial.minute);
+  return (first: first, last: last, initial: initial);
+}
+
 /// Kiểm tra phía app. Trả danh sách lỗi (rỗng = hợp lệ).
-List<String> validateForm(ActionSpec spec, RequestDetail d, ActionFormState s, {DateTime? now}) {
+List<String> validateForm(ActionSpec spec, RequestDetail d, ActionFormState s) {
   final errors = <String>[];
   final ref = referenceQty(spec, d);
   final byId = {for (final l in d.lines) l.id: l};
   if (spec.pickupTime) {
-    if (s.pickupTime == null) {
-      errors.add('Chọn ngày giờ nhận hàng tại bến');
-    } else if (s.pickupTime!.isBefore((now ?? DateTime.now()).add(const Duration(hours: 4)))) {
-      errors.add('Giờ nhận phải sau hiện tại ít nhất 4 giờ');
-    }
+    // 20/12/2026 (anh Toàn): bỏ "giờ nhận sau hiện tại ít nhất 4 giờ" — chỉ bắt buộc chọn ngày giờ.
+    if (s.pickupTime == null) errors.add('Chọn ngày giờ nhận hàng tại bến');
   }
   if (spec.reason == Need.required && s.reason.trim().isEmpty) errors.add('Nhập lý do');
   if (spec.lineMode == LineMode.editable) {
