@@ -176,15 +176,34 @@ void main() {
       expect(buildInput(spec, d, s)['confirm_by'], 'Chị Lan');
     });
 
-    test('schedule: giờ nhận phải sau hiện tại ít nhất 4 giờ', () {
+    // 20/12/2026 (anh Toàn): bỏ điều kiện "sau hiện tại ít nhất 4 giờ" — chỉ bắt buộc chọn ngày giờ.
+    test('schedule: chỉ bắt buộc chọn ngày giờ, giờ nhận ngay sau hiện tại hay đã qua vẫn hợp lệ', () {
       final spec = actionSpecs['schedule']!;
       final d = detail();
-      final now = DateTime(2026, 10, 1, 8);
-      final s = initialState(spec, d)..pickupTime = DateTime(2026, 10, 1, 10);
-      expect(validateForm(spec, d, s, now: now), contains('Giờ nhận phải sau hiện tại ít nhất 4 giờ'));
+      final s = initialState(spec, d);
+      expect(validateForm(spec, d, s), ['Chọn ngày giờ nhận hàng tại bến']);
+      s.pickupTime = DateTime.now().add(const Duration(minutes: 1));
+      expect(validateForm(spec, d, s), isEmpty);
+      s.pickupTime = DateTime.now().subtract(const Duration(days: 2));
+      expect(validateForm(spec, d, s), isEmpty);
       s.pickupTime = DateTime(2026, 10, 1, 13);
-      expect(validateForm(spec, d, s, now: now), isEmpty);
       expect(buildInput(spec, d, s)['pickup_time'], DateTime(2026, 10, 1, 13).toUtc().toIso8601String());
+      expect(spec.hint, isNot(contains('4 giờ')));
+    });
+
+    test('schedule: ô chọn ngày từ 7 ngày trước tới 60 ngày sau, gợi ý ngày mong muốn, không cộng giờ', () {
+      final now = DateTime(2026, 12, 20, 9, 15);
+      final r = pickupPickerRange(now, requestedDate: '2026-12-22');
+      expect(r.first, DateTime(2026, 12, 13));
+      expect(r.last, DateTime(2027, 2, 18, 23, 59));
+      expect(r.initial, DateTime(2026, 12, 22, 9, 15));
+      expect(pickupPickerRange(now).initial, now, reason: 'không có ngày mong muốn: hiện tại, không cộng 5 giờ');
+      expect(pickupPickerRange(now, requestedDate: '2026-12-15').initial, DateTime(2026, 12, 15, 9, 15), reason: 'ngày đã qua vẫn chọn được');
+      final picked = DateTime(2026, 12, 21, 14, 0);
+      expect(pickupPickerRange(now, picked: picked, requestedDate: '2026-12-22').initial, picked, reason: 'đã chọn thì giữ');
+      expect(pickupPickerRange(now, requestedDate: '2026-11-01').initial, DateTime(2026, 12, 13, 9, 15), reason: 'kẹp vào khoảng cho chọn');
+      expect(pickupPickerRange(now, requestedDate: '2027-06-01').initial, DateTime(2027, 2, 18, 9, 15));
+      expect(pickupPickerRange(now, requestedDate: 'sai').initial, now);
     });
 
     test('complete cần cả ảnh phiếu có chữ ký và ảnh hàng', () {
