@@ -28,15 +28,27 @@ void main() {
       }
     });
 
-    test('pick_up: số mặc định = số đã xuất; cần tờ khai, ảnh hàng và ảnh tờ khai; không còn tên thủ kho', () {
+    // 1.1.2 "luồng đúng tròn" (22/12/2026): tờ khai điện tử — không còn bắt ảnh tờ khai đã ký, không còn "chờ thủ kho in".
+    test('pick_up: số mặc định = số đã xuất; cần tờ khai điện tử và ảnh hàng; KHÔNG cần ảnh tờ khai; không còn tên thủ kho', () {
       final spec = actionSpecs['pick_up']!;
       final d = detail();
       final s = initialState(spec, d);
       expect(s.lines['l1']!.qty, 40);
       expect(s.lines['l2']!.qty, 10);
       final errors = validateForm(spec, d, s);
-      expect(errors, containsAll(['Thiếu Ảnh hàng', 'Thiếu Ảnh tờ khai đã ký', 'Chưa có tờ khai — chờ thủ kho in tờ khai trên Lilog']));
+      expect(errors, containsAll(['Thiếu Ảnh hàng', 'Chưa có tờ khai điện tử — chờ kho tổng xuất kho trên Lilog']));
+      expect(errors.any((e) => e.contains('Ảnh tờ khai')), isFalse);
+      expect(errors.any((e) => e.contains('thủ kho in')), isFalse);
       expect(errors.any((e) => e.contains('thủ kho BTCOM xác nhận')), isFalse);
+      expect(spec.requiredPhotoKinds, ['goods']);
+    });
+
+    test('pick_up: có tờ khai điện tử, chỉ một ảnh hàng là xác nhận được', () {
+      final spec = actionSpecs['pick_up']!;
+      final d = detail(documents: [tokhai]);
+      final s = initialState(spec, d)..photos.add(const Photo('/a.jpg', 'goods'));
+      expect(validateForm(spec, d, s), isEmpty);
+      expect((buildInput(spec, d, s)['photos'] as List).length, 1);
     });
 
     test('pick_up: lệch số thì không xác nhận được — chuyển sang báo chênh lệch', () {

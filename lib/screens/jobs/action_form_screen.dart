@@ -351,11 +351,11 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
     );
   }
 
-  /// Số chứng từ để đối chiếu với bản giấy: tờ khai (b7, b9), phiếu xuất kho PX (b17).
+  /// Số chứng từ để đối chiếu: tờ khai điện tử (b7, b9 — dòng theo lô hiện ngay bên dưới), phiếu xuất kho PX (b17).
   String? _docLabel(RequestDetail d) {
     if (spec.step == 7 || spec.name == 'receive_handover') {
       final tk = d.doc('tokhai');
-      return tk == null ? (spec.name == 'pick_up' ? 'Chưa có tờ khai — chờ thủ kho in trên Lilog' : null) : 'Tờ khai số ${tk.no}';
+      return tk == null ? (spec.name == 'pick_up' ? 'Chưa có tờ khai điện tử — chờ kho tổng xuất kho trên Lilog' : null) : 'Tờ khai điện tử số ${tk.no}';
     }
     if (spec.step == 17) {
       final px = d.doc('px');

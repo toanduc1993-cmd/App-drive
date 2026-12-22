@@ -9,7 +9,7 @@ const driverFlow = <String, ({String? to, List<String>? next})>{
   'accept_hn': (to: 'hn_accepted', next: ['pick_up', 'report_pickup_diff']),
   'decline_hn': (to: 'scheduled', next: []),
   'pick_up': (to: 'picked_up', next: ['request_handover']),
-  // Chờ thủ kho nhập lại phần chênh và in tờ khai mới — chưa nhận hàng được cho tới khi tải lại chi tiết.
+  // Chờ thủ kho nhập lại phần chênh, XECA cấp lại tờ khai điện tử — chưa nhận hàng được cho tới khi tải lại chi tiết.
   'report_pickup_diff': (to: null, next: []),
   'request_handover': (to: 'awaiting_handover', next: []),
   'receive_handover': (to: 'handed_over', next: ['start_transit']),

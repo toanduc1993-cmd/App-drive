@@ -67,20 +67,22 @@ const actionSpecs = <String, ActionSpec>{
   'accept_hn': ActionSpec(name: 'accept_hn', step: 6, title: 'Nhận việc', button: 'Nhận việc', confirmOnly: true),
   'decline_hn': ActionSpec(name: 'decline_hn', step: 6, title: 'Từ chối việc', button: 'Từ chối',
       reason: Need.required, danger: true),
-  // b7 (YCBS-01 §5.3): thủ kho xuất kho trên Lilog và in tờ khai trước; tài xế xác nhận sau cùng, số phải khớp số đã xuất.
+  // b7 (YCBS-01 §5.3): thủ kho xuất kho trên Lilog trước; tài xế xác nhận sau cùng, số phải khớp số đã xuất.
+  // 1.1.2 "luồng đúng tròn" (22/12/2026): tờ khai ĐIỆN TỬ do XECA tự cấp khi kho tổng xuất kho — không chờ thủ kho in, không bắt buộc
+  // ảnh tờ khai đã ký (bản giấy là tuỳ chọn; có thì vẫn chụp kèm được).
   'pick_up': ActionSpec(name: 'pick_up', step: 7, title: 'Nhận hàng tại kho tổng', button: 'Xác nhận đã nhận hàng',
-      hint: 'Đếm từng lô cùng thủ kho BTCOM. Đối chiếu số tờ khai trên màn hình với tờ khai giấy. '
-          'Chụp hàng đã lên xe và tờ khai đã ký. Lệch số: bấm "Báo chênh lệch", không xác nhận.',
-      lineMode: LineMode.editable, allowPhotos: true, requiredPhotoKinds: ['goods', 'tokhai'], noDiff: true, needsDoc: 'tokhai'),
+      hint: 'Đếm từng lô cùng thủ kho BTCOM theo tờ khai điện tử trên màn hình. '
+          'Chụp hàng đã lên xe. Lệch số: bấm "Báo chênh lệch", không xác nhận.',
+      lineMode: LineMode.editable, allowPhotos: true, requiredPhotoKinds: ['goods'], noDiff: true, needsDoc: 'tokhai'),
   'report_pickup_diff': ActionSpec(name: 'report_pickup_diff', step: 7, title: 'Báo chênh lệch tại kho tổng',
       button: 'Gửi báo chênh lệch',
-      hint: 'Ghi số thực nhận từng lô và lý do, chụp ảnh. Thủ kho sẽ nhập lại phần chênh trên Lilog và in tờ khai mới.',
+      hint: 'Ghi số thực nhận từng lô và lý do, chụp ảnh. Thủ kho sẽ nhập lại phần chênh trên Lilog, XECA cấp lại tờ khai điện tử.',
       lineMode: LineMode.editable, allowPhotos: true, requireDiff: true, requirePhoto: true),
   'request_handover': ActionSpec(name: 'request_handover', step: 8, title: 'Yêu cầu bàn giao tại bến',
       button: 'Gửi yêu cầu bàn giao', reason: Need.optional,
       hint: 'Cần ở gần điểm bàn giao của đối tác tại bến; ngoài phạm vi phải ghi lý do. Đọc mã bàn giao cho tài xế đối tác.'),
   'receive_handover': ActionSpec(name: 'receive_handover', step: 9, title: 'Nhận hàng tại bến', button: 'Xác nhận nhận hàng',
-      hint: 'Đối chiếu số tờ khai trên màn hình với tờ khai giấy, ký liên 2. Đếm từng lô; lệch thì ghi lý do và chụp ảnh — '
+      hint: 'Đối chiếu theo tờ khai điện tử trên màn hình (có bản giấy thì ký liên 2). Đếm từng lô; lệch thì ghi lý do và chụp ảnh — '
           'hệ thống lập biên bản chênh lệch để tài xế XECA xác nhận.',
       lineMode: LineMode.editable, refStep: 7, photoOnDiff: true, allowPhotos: true, requiredPhotoKinds: ['goods'],
       handoverCode: true),
@@ -113,7 +115,7 @@ const actionSpecs = <String, ActionSpec>{
 };
 
 const photoKindLabel = {
-  'goods': 'Ảnh hàng', 'receipt': 'Ảnh phiếu có chữ ký', 'tokhai': 'Ảnh tờ khai đã ký', 'damage': 'Ảnh hư hỏng/lệch',
+  'goods': 'Ảnh hàng', 'receipt': 'Ảnh phiếu có chữ ký', 'tokhai': 'Ảnh tờ khai (nếu có bản giấy)', 'damage': 'Ảnh hư hỏng/lệch',
   'other': 'Ảnh hiện trường',
 };
 
@@ -218,7 +220,7 @@ List<String> validateForm(ActionSpec spec, RequestDetail d, ActionFormState s) {
   if (s.photos.length > 10) errors.add('Tối đa 10 ảnh mỗi thao tác');
   if (spec.needsDoc != null) {
     final missing = switch (spec.needsDoc) {
-      'tokhai' => d.doc('tokhai')?.status != 'issued' ? 'Chưa có tờ khai — chờ thủ kho in tờ khai trên Lilog' : null,
+      'tokhai' => d.doc('tokhai')?.status != 'issued' ? 'Chưa có tờ khai điện tử — chờ kho tổng xuất kho trên Lilog' : null,
       'px' => d.doc('px')?.status != 'printed' ? 'Vận hành kho chưa in phiếu xuất kho' : null,
       'bbcl9' => d.doc('bbcl', step: 9)?.status != 'pending' ? 'Không có biên bản chênh lệch chờ xác nhận' : null,
       _ => null,

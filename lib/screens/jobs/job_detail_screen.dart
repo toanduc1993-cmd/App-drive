@@ -240,7 +240,7 @@ class _Documents extends StatelessWidget {
     'received_by_driver': 'Tài xế đã nhận', 'two_returned': 'Đã nhận 02 liên', 'copy3_received': 'Đã nhận liên 3',
     'pending': 'Chờ xác nhận', 'confirmed': 'Đã xác nhận',
   };
-  static const _kind = {'tokhai': 'Tờ khai gửi hàng', 'px': 'Phiếu xuất kho', 'bbcl': 'Biên bản chênh lệch'};
+  static const _kind = {'tokhai': 'Tờ khai điện tử', 'px': 'Phiếu xuất kho', 'bbcl': 'Biên bản chênh lệch'};
 
   @override
   Widget build(BuildContext context) {
