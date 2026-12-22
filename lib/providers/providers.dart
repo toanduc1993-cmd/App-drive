@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../models/action_spec.dart';
+import '../models/labels.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
 import '../services/offline_store.dart';
@@ -101,7 +101,7 @@ final switchSuggestionProvider = FutureProvider.autoDispose.family<SwitchSuggest
   for (final a in session.others.where((a) => a.hasSession)) {
     try {
       final d = await ref.read(xecaApiProvider).detail(id, as: a.username);
-      final spec = d.driverActions.map((x) => actionSpecs[x]).whereType<ActionSpec>().where((s) => !s.danger).firstOrNull;
+      final spec = visibleActions(d).where((s) => !s.danger).firstOrNull;
       if (spec != null) return SwitchSuggestion(a.username, spec.title);
     } on ApiException catch (e) {
       // Tài khoản này không được giao yêu cầu (NOT_FOUND/FORBIDDEN) hoặc phiên hết hạn → thử tài khoản sau.
@@ -109,4 +109,14 @@ final switchSuggestionProvider = FutureProvider.autoDispose.family<SwitchSuggest
     }
   }
   return null;
+});
+
+/// Đơn này có biên bản chênh lệch tại bến đang chờ xác nhận không — theo chi tiết đã lưu trên máy ("Việc của tôi" không có
+/// thông tin chứng từ). Dùng để chỉ nhắc "Xác nhận biên bản chênh lệch" khi thật sự có biên bản chờ (1.1.2+10).
+final pendingDiffReportProvider = FutureProvider.autoDispose.family<bool, String>((ref, id) async {
+  final account = _account(ref);
+  if (account == null) return false;
+  final cached = await OfflineStore.loadDetail(account, id);
+  if (cached == null) return false;
+  return RequestDetail.fromJson(cached.detail).doc('bbcl', step: 9)?.status == 'pending';
 });

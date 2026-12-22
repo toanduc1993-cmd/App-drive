@@ -102,7 +102,17 @@ class _JobList extends ConsumerWidget {
                       textAlign: TextAlign.center, style: AppTheme.manrope(color: AppColors.secondary)),
                 ),
               ),
-            for (final j in list) ...[JobCard(job: j, onChanged: refresh), const SizedBox(height: 12)],
+            for (final j in list) ...[
+              // "Xác nhận biên bản chênh lệch" chỉ nhắc khi đơn thật sự có biên bản đang chờ (1.1.2+10).
+              if (j.actions.contains('confirm_diff_report'))
+                Consumer(
+                  builder: (context, ref, _) => JobCard(
+                      job: j, onChanged: refresh, pendingDiffReport: ref.watch(pendingDiffReportProvider(j.id)).valueOrNull ?? false),
+                )
+              else
+                JobCard(job: j, onChanged: refresh),
+              const SizedBox(height: 12),
+            ],
           ],
         ),
       ),
@@ -149,7 +159,7 @@ class _RejectedCard extends ConsumerWidget {
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: AppColors.tintRed, borderRadius: BorderRadius.circular(12)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Thao tác bị từ chối khi đồng bộ (${items.length})',
+              Text('Việc chưa được ghi nhận (${items.length}) — xem lý do rồi làm lại',
                   style: AppTheme.manrope(size: 14, weight: FontWeight.w800, color: AppColors.red)),
               for (final i in items)
                 ListTile(
@@ -169,8 +179,10 @@ class _RejectedCard extends ConsumerWidget {
 
 /// Thẻ 1 việc: mã, chặng, trạng thái, điểm lấy → giao, mốc thời gian, nút việc cần làm.
 class JobCard extends StatelessWidget {
-  const JobCard({super.key, required this.job, this.onChanged});
+  const JobCard({super.key, required this.job, this.onChanged, this.pendingDiffReport = false});
   final Job job;
+  /// Có biên bản chênh lệch tại bến đang chờ tài xế XECA xác nhận.
+  final bool pendingDiffReport;
   final Future<void> Function()? onChanged;
 
   Future<void> _open(BuildContext context) async {
@@ -180,7 +192,12 @@ class JobCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final next = job.actions.map((a) => actionSpecs[a]).whereType<ActionSpec>().where((s) => !s.danger).toList();
+    final next = job.actions
+        .where((a) => a != 'confirm_diff_report' || pendingDiffReport)
+        .map((a) => actionSpecs[a])
+        .whereType<ActionSpec>()
+        .where((s) => !s.danger)
+        .toList();
     final when = job.leg == 1
         ? (job.pickupTime != null ? 'Nhận tại bến: ${formatDateTime(job.pickupTime)}' : 'Ngày mong muốn: ${formatDate(job.requestedDate)}')
         : 'Ngày giao: ${formatDate(job.requestedDate)}';

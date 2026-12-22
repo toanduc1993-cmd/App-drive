@@ -216,6 +216,33 @@ class KvDocument {
       KvDocument(kind: '${j['kind']}', no: '${j['no'] ?? ''}', status: '${j['status'] ?? ''}', step: _num(j['step'])?.toInt());
 }
 
+/// Toạ độ phải ở gần khi gửi yêu cầu bàn giao (b8) / yêu cầu nhập kho (b11) — máy chủ gửi trong chi tiết (`geo`).
+class GeoPoint {
+  final double lat;
+  final double lng;
+  const GeoPoint(this.lat, this.lng);
+  static GeoPoint? fromJson(dynamic j) {
+    if (j is! Map) return null;
+    final lat = _num(j['lat'])?.toDouble(), lng = _num(j['lng'])?.toDouble();
+    return lat == null || lng == null ? null : GeoPoint(lat, lng);
+  }
+}
+
+class HubGeo {
+  /// Điểm bàn giao tại bến (b8).
+  final GeoPoint? station;
+  /// Kho trung chuyển (b11).
+  final GeoPoint? warehouse;
+  final double radiusM;
+  const HubGeo({this.station, this.warehouse, this.radiusM = 500});
+  static HubGeo? fromJson(dynamic j) {
+    if (j is! Map) return null;
+    final r = _num(j['radius_m'])?.toDouble();
+    return HubGeo(station: GeoPoint.fromJson(j['station']), warehouse: GeoPoint.fromJson(j['warehouse']),
+        radiusM: r != null && r > 0 ? r : 500);
+  }
+}
+
 class RequestDetail {
   final Job job;
   final int version;
@@ -228,8 +255,10 @@ class RequestDetail {
   final List<String> driverActions;
   final Counterpart? counterpart;
   final List<KvDocument> documents;
+  /// Toạ độ để ứng dụng tự tính khoảng cách trước khi gửi (b8, b11). null: máy chủ chưa gửi — để máy chủ kiểm như trước.
+  final HubGeo? geo;
   const RequestDetail({required this.job, required this.version, this.handoverCode, this.handoverHash, required this.lines,
-      required this.checkpoints, required this.driverActions, this.counterpart, this.documents = const []});
+      required this.checkpoints, required this.driverActions, this.counterpart, this.documents = const [], this.geo});
 
   factory RequestDetail.fromJson(Map j) {
     final req = Map<String, dynamic>.from(j['request'] as Map);
@@ -248,6 +277,7 @@ class RequestDetail {
       driverActions: (j['driver_actions'] as List? ?? const []).map((e) => '$e').toList(),
       counterpart: Counterpart.fromJson(j['counterpart']),
       documents: (j['documents'] as List? ?? const []).whereType<Map>().map(KvDocument.fromJson).toList(),
+      geo: HubGeo.fromJson(j['geo']),
     );
   }
 

@@ -5,9 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/providers.dart';
 import '../services/net_monitor.dart';
-import '../services/session_manager.dart';
 import '../services/sync_queue.dart';
 import '../theme/app_theme.dart';
+import 'top_notice.dart';
 
 /// Nối hàng đợi ngoại tuyến vào app (SPEC app §4.8): gửi lại khi app mở lại, làm mới dữ liệu sau khi đồng bộ,
 /// báo thao tác bị từ chối, và băng trạng thái mạng ở cuối màn hình.
@@ -55,11 +55,8 @@ class _SyncHostState extends ConsumerState<SyncHost> with WidgetsBindingObserver
     final n = SyncQueue.instance.items.where((i) => i.state == 'rejected').length;
     if (n > _rejected) {
       ref.invalidate(jobsProvider);
-      SessionManager.messengerKey.currentState?.showSnackBar(const SnackBar(
-        backgroundColor: AppColors.red,
-        duration: Duration(seconds: 8),
-        content: Text('Có thao tác bị từ chối khi đồng bộ — xem ở "Việc của tôi" và làm lại theo trạng thái mới'),
-      ));
+      TopNotice.show('Có thao tác chưa được ghi nhận — mở "Việc của tôi" để xem lý do và làm lại',
+          color: AppColors.red, duration: const Duration(seconds: 8));
     }
     _rejected = n;
   }
@@ -80,9 +77,9 @@ class NetBanner extends StatelessWidget {
         final status = NetMonitor.instance.status;
         final n = SyncQueue.instance.pendingCount;
         final (Color? bg, String? text) = switch (status) {
-          NetStatus.offline => (AppColors.red, 'Ngoại tuyến – thao tác sẽ đồng bộ khi có mạng'),
-          NetStatus.weak => (AppColors.amber, 'Mạng yếu – đang đồng bộ'),
-          NetStatus.online => n > 0 ? (AppColors.brand, 'Đang đồng bộ') : (null, null),
+          NetStatus.offline => (AppColors.red, 'Mất mạng – việc đã bấm sẽ tự gửi khi có mạng'),
+          NetStatus.weak => (AppColors.amber, 'Mạng yếu – đang gửi'),
+          NetStatus.online => n > 0 ? (AppColors.brand, 'Đang gửi lên máy chủ') : (null, null),
         };
         if (bg == null) return const SizedBox.shrink();
         return Material(

@@ -80,6 +80,10 @@ class PushService {
   /// Thông báo đến khi app đang mở.
   Stream<PushTarget> get foreground => _foreground.stream;
 
+  /// Kiểm thử / bản xem thử: giả một thông báo đến khi app đang mở.
+  @visibleForTesting
+  void emitForegroundForTest(PushTarget t) => _foreground.add(t);
+
   /// Người dùng bấm vào thông báo (app nền).
   Stream<PushTarget> get opened => _opened.stream;
 

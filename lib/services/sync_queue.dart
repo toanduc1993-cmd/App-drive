@@ -116,8 +116,13 @@ class SyncQueue extends ChangeNotifier {
     }
   }
 
+  /// Kiểm thử giao diện: thay việc chép ảnh vào thư mục của ứng dụng.
+  @visibleForTesting
+  static Future<String> Function(File f)? keepPhotoOverride;
+
   /// Chép ảnh vào thư mục riêng của app — không bị hệ điều hành dọn như cache (SPEC §4.8).
   static Future<String> keepPhoto(File f) async {
+    if (keepPhotoOverride != null) return keepPhotoOverride!(f);
     final dir = Directory('${(await getApplicationSupportDirectory()).path}/${AppConfig.instance.storageDir}/pending_photos');
     await dir.create(recursive: true);
     final dest = '${dir.path}/${uuidV4()}.jpg';
@@ -154,6 +159,22 @@ class SyncQueue extends ChangeNotifier {
       return SubmitResult.queued;
     }
   }
+
+  /// Ghi thao tác vào hàng đợi và trả về NGAY, gửi ở nền (1.1.2+10): dùng khi ảnh còn đang tải lên lúc tài xế bấm xác nhận —
+  /// không bắt tài xế đứng chờ ảnh. Ảnh chờ đi cùng thao tác; máy chủ từ chối thì báo ở "Việc của tôi" như thao tác ngoại tuyến.
+  Future<void> enqueue(QueueItem item) async {
+    await load();
+    _items.add(item);
+    await _save();
+    await _applyLocally(item);
+    _schedule();
+    notifyListeners();
+    unawaited(kick());
+  }
+
+  /// Thao tác của yêu cầu này đang gửi ảnh ở nền (còn ảnh chưa tải lên).
+  bool sendingPhotos(String account, String requestId) =>
+      pendingFor(account, requestId).any((i) => i.pendingPhotos.isNotEmpty);
 
   /// Gửi các thao tác đang chờ (single-flight).
   Future<void> kick() {

@@ -11,10 +11,12 @@ import '../services/push_service.dart';
 import '../services/session_manager.dart';
 import '../services/token_storage.dart';
 import 'account_switcher.dart';
+import 'top_notice.dart';
 
 /// Nối thông báo đẩy vào app (SPEC app §4.7):
 /// - đăng ký token cho mọi tài khoản đã lưu mỗi khi danh sách tài khoản đổi;
-/// - app đang mở: thanh báo "Xem" + làm mới "Việc của tôi";
+/// - app đang mở: dòng báo "Xem" ở ĐẦU màn hình (1.1.2+10 — không đè nút / ô nhập ở đáy) + làm mới "Việc của tôi" và chi tiết
+///   của đúng đơn đó; đang ở màn nhập thì nhắc việc của đơn KHÁC được giữ lại, rời màn nhập mới hiện;
 /// - bấm thông báo: mở chi tiết, chuyển tài khoản nếu thông báo dành cho tài khoản khác đã lưu (§4.6).
 class PushListener extends ConsumerStatefulWidget {
   const PushListener({super.key, required this.child});
@@ -27,12 +29,23 @@ class PushListener extends ConsumerStatefulWidget {
 class _PushListenerState extends ConsumerState<PushListener> {
   final _subs = <StreamSubscription<PushTarget>>[];
 
+  /// Nhắc việc của đơn khác đến khi đang ở màn nhập — giữ cái mới nhất, hiện khi rời màn nhập.
+  PushTarget? _held;
+
   @override
   void initState() {
     super.initState();
     final push = PushService.instance;
     _subs.add(push.foreground.listen(_onForeground));
     _subs.add(push.opened.listen(_open));
+    FormFocus.requestId.addListener(_onFormFocus);
+  }
+
+  void _onFormFocus() {
+    final held = _held;
+    if (FormFocus.requestId.value != null || held == null) return;
+    _held = null;
+    _show(held);
   }
 
   @override
@@ -40,16 +53,29 @@ class _PushListenerState extends ConsumerState<PushListener> {
     for (final s in _subs) {
       s.cancel();
     }
+    FormFocus.requestId.removeListener(_onFormFocus);
     super.dispose();
   }
 
   void _onForeground(PushTarget t) {
-    if (t.hasRequest) ref.invalidate(jobsProvider);
-    SessionManager.messengerKey.currentState?.showSnackBar(SnackBar(
-      duration: const Duration(seconds: 6),
-      content: Text([t.title ?? t.code ?? 'XECA', if (t.body != null) t.body].join(' — ')),
-      action: t.hasRequest ? SnackBarAction(label: 'Xem', onPressed: () => _open(t)) : null,
-    ));
+    if (t.hasRequest) {
+      ref.invalidate(jobsProvider);
+      // Màn chi tiết của đúng đơn này (nếu đang mở) tự tải lại.
+      ref.invalidate(detailProvider(t.requestId));
+    }
+    if (holdsForForm(t, FormFocus.requestId.value)) {
+      _held = t;
+      return;
+    }
+    _show(t);
+  }
+
+  void _show(PushTarget t) {
+    TopNotice.show(
+      [t.title ?? t.code ?? 'XECA', if (t.body != null) t.body].join(' — '),
+      actionLabel: t.hasRequest && t.requestId != FormFocus.requestId.value ? 'Xem' : null,
+      onAction: () => _open(t),
+    );
   }
 
   Future<void> _open(PushTarget t) async {
@@ -87,3 +113,6 @@ class _PushListenerState extends ConsumerState<PushListener> {
     return widget.child;
   }
 }
+
+/// Đang ở màn nhập của đơn [formRequestId]: thông báo của đơn khác (hoặc không gắn đơn) được giữ lại, không chen vào.
+bool holdsForForm(PushTarget t, String? formRequestId) => formRequestId != null && t.requestId != formRequestId;

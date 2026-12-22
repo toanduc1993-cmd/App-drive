@@ -5,9 +5,11 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../config/app_config.dart';
 import '../../models/action_spec.dart';
+import '../../models/labels.dart';
 import '../../models/models.dart';
 import '../../providers/providers.dart';
 import '../../providers/session_provider.dart';
+import '../../services/session_manager.dart';
 import '../../services/sync_queue.dart';
 import '../../services/token_storage.dart';
 import '../../theme/app_theme.dart';
@@ -20,12 +22,56 @@ import 'action_form_screen.dart';
 import 'photo_viewer.dart';
 
 /// Chi tiết yêu cầu (SPEC app tài xế §4.3). Nút thao tác lấy từ `driver_actions` server trả về.
-class JobDetailScreen extends ConsumerWidget {
+///
+/// 1.1.2+10: tự tải lại khi quay lại màn này (từ màn nhập, màn xem ảnh, hoặc mở lại ứng dụng) và khi có thông báo đẩy của
+/// đúng đơn này (PushListener làm mới `detailProvider`) — tài xế không phải tự kéo để tải lại.
+class JobDetailScreen extends ConsumerStatefulWidget {
   const JobDetailScreen({super.key, required this.requestId});
   final String requestId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<JobDetailScreen> createState() => _JobDetailScreenState();
+}
+
+class _JobDetailScreenState extends ConsumerState<JobDetailScreen> with RouteAware, WidgetsBindingObserver {
+  String get requestId => widget.requestId;
+  ModalRoute<void>? _route;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != null && route != _route) {
+      _route = route;
+      SessionManager.routeObserver.subscribe(this, route);
+    }
+  }
+
+  @override
+  void dispose() {
+    SessionManager.routeObserver.unsubscribe(this);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Màn phía trên vừa đóng → quay lại màn này.
+  @override
+  void didPopNext() => ref.invalidate(detailProvider(requestId));
+
+  /// Mở lại ứng dụng khi đang ở màn này.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && (_route?.isCurrent ?? true)) ref.invalidate(detailProvider(requestId));
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final detail = ref.watch(detailProvider(requestId));
     Future<void> reload() async => ref.invalidate(detailProvider(requestId));
     return Scaffold(
@@ -41,7 +87,7 @@ class JobDetailScreen extends ConsumerWidget {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
             children: [
-              if (d.driverActions.isEmpty && AppConfig.instance.multiAccountEnabled) _SwitchHint(requestId: requestId),
+              if (visibleActions(d).isEmpty && AppConfig.instance.multiAccountEnabled) _SwitchHint(requestId: requestId),
               _PendingSync(requestId: requestId),
               _Header(d: d),
               if (d.job.leg == 1 && d.counterpart != null && !d.counterpart!.isEmpty) ...[
@@ -64,7 +110,7 @@ class JobDetailScreen extends ConsumerWidget {
           ),
         ),
       ),
-      bottomNavigationBar: detail.valueOrNull == null ? null : _ActionBar(d: detail.value!, onDone: reload),
+      bottomNavigationBar: detail.valueOrNull == null ? null : _ActionBar(d: detail.value!),
     );
   }
 }
@@ -88,7 +134,10 @@ class _PendingSync extends ConsumerWidget {
             decoration: BoxDecoration(color: AppColors.tintAmber, borderRadius: BorderRadius.circular(12)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               for (final i in items)
-                Text('Chờ đồng bộ: ${i.title}${i.state == 'waiting' ? ' — ${i.error ?? 'chờ đồng bộ'}' : ''}',
+                Text(
+                    i.pendingPhotos.isNotEmpty
+                        ? 'Đang gửi ảnh ở nền: ${i.title}'
+                        : 'Đã bấm, đang chờ gửi: ${i.title}${i.state == 'waiting' ? ' — ${i.error ?? 'chờ gửi'}' : ''}',
                     style: AppTheme.manrope(size: 13.5, weight: FontWeight.w700, color: AppColors.inkSoft)),
             ]),
           ),
@@ -318,8 +367,8 @@ class _Timeline extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('B${c.step} · ${actionSpecs[c.action]?.title ?? c.action}', style: AppTheme.manrope(size: 14, weight: FontWeight.w700)),
-              Text('${c.actor} · ${formatDateTime(c.time)}${c.lateSync ? ' · đồng bộ trễ' : ''}',
+              Text('Bước ${c.step} · ${logLabel(c.action)}', style: AppTheme.manrope(size: 14, weight: FontWeight.w700)),
+              Text('${c.actor} · ${formatDateTime(c.time)}${c.lateSync ? ' · gửi trễ do mất mạng' : ''}',
                   style: AppTheme.manrope(size: 12.5, color: AppColors.secondary)),
               if (c.reason != null) Text('Lý do: ${c.reason}', style: AppTheme.manrope(size: 13)),
               if (c.confirmBy != null) Text('Xác nhận bởi: ${c.confirmBy}', style: AppTheme.manrope(size: 13)),
@@ -348,19 +397,25 @@ String absoluteUrl(String url) {
 }
 
 class _ActionBar extends StatelessWidget {
-  const _ActionBar({required this.d, required this.onDone});
+  const _ActionBar({required this.d});
   final RequestDetail d;
-  final Future<void> Function() onDone;
 
   @override
   Widget build(BuildContext context) {
-    final specs = d.driverActions.map((a) => actionSpecs[a]).whereType<ActionSpec>().toList();
+    final specs = visibleActions(d);
     if (specs.isEmpty) {
+      // Chưa tới lượt: nói rõ đang chờ ai làm gì (1.1.2+10).
       return SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(16),
-          child: Text('Chưa có việc cần làm ở bước này.', textAlign: TextAlign.center,
-              style: AppTheme.manrope(color: AppColors.secondary)),
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            const Icon(Icons.hourglass_empty, size: 18, color: AppColors.secondary),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(waitingText(d), key: const Key('waiting-text'),
+                  style: AppTheme.manrope(size: 14, weight: FontWeight.w700, color: AppColors.inkSoft)),
+            ),
+          ]),
         ),
       );
     }
@@ -385,7 +440,7 @@ class _ActionBar extends StatelessWidget {
   }
 
   Future<void> _open(BuildContext context, ActionSpec s) async {
-    final done = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => ActionFormScreen(spec: s, detail: d)));
-    if (done == true) await onDone();
+    // Quay lại màn chi tiết thì màn tự tải lại (didPopNext) — không cần tải ở đây.
+    await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => ActionFormScreen(spec: s, detail: d)));
   }
 }

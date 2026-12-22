@@ -14,7 +14,7 @@ RequestDetail detail({List<Map> checkpoints = const [], List<Map> documents = co
       'checkpoints': checkpoints,
       'documents': documents,
       if (handover != null) 'handover': handover,
-      'driver_actions': ['pick_up'],
+      'driver_actions': ['pick_up', 'report_pickup_diff'],
     });
 const tokhai = {'kind': 'tokhai', 'no': 'TK-KV1-1', 'status': 'issued', 'step': 7};
 
@@ -36,7 +36,7 @@ void main() {
       expect(s.lines['l1']!.qty, 40);
       expect(s.lines['l2']!.qty, 10);
       final errors = validateForm(spec, d, s);
-      expect(errors, containsAll(['Thiếu Ảnh hàng', 'Chưa có tờ khai điện tử — chờ kho tổng xuất kho trên Lilog']));
+      expect(errors, containsAll(['Chưa chụp ảnh hàng — bấm "Ảnh hàng" để chụp', 'Kho tổng chưa xuất kho nên chưa có tờ khai — nhờ thủ kho xuất kho rồi mở lại màn này']));
       expect(errors.any((e) => e.contains('Ảnh tờ khai')), isFalse);
       expect(errors.any((e) => e.contains('thủ kho in')), isFalse);
       expect(errors.any((e) => e.contains('thủ kho BTCOM xác nhận')), isFalse);
@@ -57,7 +57,7 @@ void main() {
       final s = initialState(spec, d)
         ..lines['l2']!.qty = 9
         ..photos.addAll(const [Photo('/a.jpg', 'goods'), Photo('/b.jpg', 'tokhai')]);
-      expect(validateForm(spec, d, s), contains('Số thực nhận khác số đã xuất — bấm "Báo chênh lệch" để thủ kho điều chỉnh'));
+      expect(validateForm(spec, d, s), contains('Số nhận khác số kho xuất — bấm "Báo thiếu hàng cho kho"'));
     });
 
     test('pick_up hợp lệ dựng đúng input gửi server (không confirm_method / confirm_by)', () {
@@ -75,9 +75,12 @@ void main() {
       final spec = actionSpecs['report_pickup_diff']!;
       final d = detail(documents: [tokhai]);
       final s = initialState(spec, d);
-      expect(validateForm(spec, d, s), containsAll(['Không có dòng nào lệch số đã xuất', 'Chụp ít nhất 1 ảnh']));
+      expect(validateForm(spec, d, s), containsAll([
+        'Chưa có dòng nào thiếu — sửa số ở dòng bị thiếu; nếu đủ hàng thì quay lại và bấm "Xác nhận đã nhận hàng"',
+        'Chưa chụp ảnh — bấm "Ảnh hàng hỏng / thiếu" để chụp ít nhất 1 tấm',
+      ]));
       s.lines['l1']!.qty = 38;
-      expect(validateForm(spec, d, s), contains('GAO25: lệch so với 40, nhập lý do'));
+      expect(validateForm(spec, d, s), contains('Dòng Gạo: nhận 38, kho xuất 40 — ghi lý do thiếu'));
       s
         ..lines['l1']!.reason = 'Thiếu 2 bao'
         ..photos.add(const Photo('/c.jpg', 'damage'));
@@ -88,9 +91,9 @@ void main() {
       final spec = actionSpecs['receive_handover']!;
       final d = detail(handover: {'hash': sha256Hex('123456|r1')});
       final s = initialState(spec, d)..photos.add(const Photo('/g.jpg', 'goods'));
-      expect(validateForm(spec, d, s), contains('Nhập mã bàn giao 6 chữ số do tài xế XECA đọc'));
+      expect(validateForm(spec, d, s), contains('Chưa nhập mã bàn giao — nhờ tài xế XECA đọc mã 6 số'));
       s.handoverCode = '654321';
-      expect(validateForm(spec, d, s), contains('Mã bàn giao không đúng'));
+      expect(validateForm(spec, d, s), contains('Mã bàn giao chưa đúng — hỏi lại tài xế XECA rồi nhập lại'));
       s.handoverCode = '123456';
       expect(validateForm(spec, d, s), isEmpty);
       expect(buildInput(spec, d, s)['handover_code'], '123456');
@@ -100,8 +103,8 @@ void main() {
       final d = detail(documents: [{'kind': 'bbcl', 'no': 'BBCL-1', 'status': 'pending', 'step': 9}]);
       expect(validateForm(actionSpecs['confirm_diff_report']!, d, ActionFormState()), isEmpty);
       expect(validateForm(actionSpecs['confirm_diff_report']!, detail(), ActionFormState()),
-          ['Không có biên bản chênh lệch chờ xác nhận']);
-      expect(validateForm(actionSpecs['receive_px']!, detail(), ActionFormState()), ['Vận hành kho chưa in phiếu xuất kho']);
+          ['Không còn biên bản nào chờ xác nhận — bấm mũi tên quay lại']);
+      expect(validateForm(actionSpecs['receive_px']!, detail(), ActionFormState()), ['Kho chưa in phiếu xuất kho — nhờ nhân viên kho in phiếu rồi mở lại màn này']);
       final px = detail(documents: [{'kind': 'px', 'no': 'PX-1', 'status': 'printed', 'step': 17}]);
       expect(validateForm(actionSpecs['receive_px']!, px, ActionFormState()), isEmpty);
     });
@@ -110,7 +113,11 @@ void main() {
       final spec = actionSpecs['delivery_failed']!;
       final d = detail();
       final s = initialState(spec, d);
-      expect(validateForm(spec, d, s), containsAll(['Nhập lý do', 'Thiếu Ảnh hiện trường', 'Chưa lấy được vị trí — bật GPS và thử lại']));
+      expect(validateForm(spec, d, s), containsAll([
+        'Chưa ghi lý do — gõ lý do vào ô "Lý do"',
+        'Chưa chụp ảnh hiện trường — bấm "Ảnh hiện trường" để chụp',
+        'Chưa lấy được vị trí — bật Định vị rồi bấm "Lấy lại"',
+      ]));
     });
 
     test('deliver gửi "bên nhận không ký" khi đánh dấu; schedule gửi chuyến xe', () {
@@ -129,7 +136,7 @@ void main() {
       final spec = actionSpecs['complete']!;
       final d = detail();
       final s = initialState(spec, d)..photos.addAll([for (var i = 0; i < 11; i++) Photo('/p$i', i == 0 ? 'receipt' : 'goods')]);
-      expect(validateForm(spec, d, s), contains('Tối đa 10 ảnh mỗi thao tác'));
+      expect(validateForm(spec, d, s), contains('Đang có 11 ảnh, chỉ được 10 — bấm dấu × trên ảnh để xoá bớt'));
     });
 
     test('ảnh gửi kèm thời điểm chụp và toạ độ', () {
@@ -162,9 +169,9 @@ void main() {
       s.lines['l1']!
         ..qty = 39
         ..reason = 'Móp';
-      expect(validateForm(spec, d, s), contains('Có chênh lệch: chụp ít nhất 1 ảnh'));
+      expect(validateForm(spec, d, s), contains('Có dòng thiếu / lệch — bấm "Ảnh hàng hỏng / thiếu" để chụp ít nhất 1 tấm'));
       s.handoverCode = '12a';
-      expect(validateForm(spec, d, s), contains('Nhập mã bàn giao 6 chữ số do tài xế XECA đọc'));
+      expect(validateForm(spec, d, s), contains('Mã bàn giao phải đủ 6 số — hỏi lại tài xế XECA'));
     });
 
     test('ship gửi đúng số lệnh (không cho sửa)', () {
@@ -179,7 +186,10 @@ void main() {
       final spec = actionSpecs['deliver']!;
       final d = detail();
       final s = initialState(spec, d);
-      expect(validateForm(spec, d, s), containsAll(['Nhập tên người nhận VNPOST', 'Chưa lấy được vị trí — bật GPS và thử lại']));
+      expect(validateForm(spec, d, s), containsAll([
+        'Chưa ghi tên người nhận — hỏi tên nhân viên bưu điện rồi gõ vào ô',
+        'Chưa lấy được vị trí — bật Định vị rồi bấm "Lấy lại"',
+      ]));
       s
         ..receiverName = 'Chị Lan'
         ..lat = 18.8
@@ -193,7 +203,7 @@ void main() {
       final spec = actionSpecs['schedule']!;
       final d = detail();
       final s = initialState(spec, d);
-      expect(validateForm(spec, d, s), ['Chọn ngày giờ nhận hàng tại bến']);
+      expect(validateForm(spec, d, s), ['Chưa chọn ngày giờ nhận hàng — bấm dòng "Chọn ngày giờ nhận tại bến"']);
       s.pickupTime = DateTime.now().add(const Duration(minutes: 1));
       expect(validateForm(spec, d, s), isEmpty);
       s.pickupTime = DateTime.now().subtract(const Duration(days: 2));
@@ -222,7 +232,7 @@ void main() {
       final spec = actionSpecs['complete']!;
       final d = detail();
       final s = initialState(spec, d)..photos.add(const Photo('/x', 'goods'));
-      expect(validateForm(spec, d, s), ['Thiếu Ảnh phiếu có chữ ký']);
+      expect(validateForm(spec, d, s), ['Chưa chụp ảnh phiếu có chữ ký — bấm "Ảnh phiếu có chữ ký" để chụp']);
     });
   });
 }

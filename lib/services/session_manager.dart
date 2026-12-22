@@ -9,6 +9,9 @@ abstract final class SessionManager {
   static final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
   static final GlobalKey<ScaffoldMessengerState> messengerKey = GlobalKey<ScaffoldMessengerState>();
 
+  /// Để màn chi tiết biết lúc người dùng quay lại màn (1.1.2+10: tự tải lại).
+  static final RouteObserver<ModalRoute<void>> routeObserver = RouteObserver<ModalRoute<void>>();
+
   static bool _forcingLogout = false;
 
   static void markLoggedIn() => _forcingLogout = false;
