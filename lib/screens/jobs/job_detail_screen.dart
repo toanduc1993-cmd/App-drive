@@ -345,7 +345,7 @@ class _Lines extends StatelessWidget {
             '${d.job.leg == 1 && d.doc('tokhai') != null ? 'Đã xuất' : 'Yêu cầu'}: ${formatQty(l.qty)} ${l.unit ?? ''}',
             if (l.lot != null) 'Lô ${l.lot}${l.expiredDate != null ? ' · HSD ${formatDate(l.expiredDate)}' : ''}',
             for (final s in steps)
-              if (at[s]!.containsKey(l.id)) 'B$s: ${formatQty(at[s]![l.id])}',
+              if (at[s]!.containsKey(l.id)) 'Bước $s: ${formatQty(at[s]![l.id])}',
           ].join('  ·  '), style: AppTheme.manrope(size: 13, color: AppColors.secondary)),
           const Divider(),
         ],

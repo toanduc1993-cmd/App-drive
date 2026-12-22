@@ -160,6 +160,7 @@ Future<http.Response> _handle(http.Request req) async {
   if (path.endsWith('/logout')) return _ok({'logged_out': true});
   if (path.endsWith('/upload')) {
     // Mạng chậm: ảnh mất 12 giây mới lên xong — để thấy "ảnh đang tải".
+    _demoPush(); // @moi
     await Future<void>.delayed(const Duration(seconds: 12));
     _uploads++;
     return http.Response(jsonEncode([{'url': '/attachments/xem-thu-$_uploads.jpg'}]), 200, headers: {'content-type': 'application/json'});
@@ -181,7 +182,6 @@ Future<http.Response> _handle(http.Request req) async {
   if (path.endsWith('/kv.request/detail')) {
     final d = _db['${args.first}'];
     if (d == null) return _fail('NOT_FOUND');
-    _demoPush('${args.first}'); // @moi
     return _ok(d);
   }
   if (path.endsWith('/kv.request/act')) {
@@ -197,8 +197,8 @@ Future<http.Response> _handle(http.Request req) async {
     cps.last
       ..['actor'] = 'taixe.thu'
       ..remove('pending')
-      ..['photos'] = input['photos'] ?? const []
-      ..['reason'] = input['reason'];
+      ..['photos'] = input['photos'] ?? const [];
+    if (input['reason'] != null) cps.last['reason'] = input['reason'];
     (next['request'] as Map)['version'] = ((d['request'] as Map)['version'] as int) + 1;
     _db[id] = next;
     return _ok({'status': (next['request'] as Map)['status']});
@@ -209,14 +209,13 @@ Future<http.Response> _handle(http.Request req) async {
 // @moi-dau
 bool _pushed = false;
 
-/// Mở chi tiết đơn bước 9 lần đầu: 15 giây sau có nhắc việc của ĐƠN KHÁC, 30 giây sau có nhắc của chính đơn này.
-void _demoPush(String id) {
-  if (id != 'd9' || _pushed) return;
+/// Lần gửi ảnh đầu tiên (tài xế đang ở màn nhập): 5 giây sau có nhắc việc của ĐƠN KHÁC —
+/// để thấy ứng dụng giữ lại, không chen vào màn nhập, ra khỏi màn nhập mới hiện.
+void _demoPush() {
+  if (_pushed) return;
   _pushed = true;
-  Timer(const Duration(seconds: 15), () => PushService.instance.emitForegroundForTest(const PushTarget(
+  Timer(const Duration(seconds: 5), () => PushService.instance.emitForegroundForTest(const PushTarget(
       requestId: 'd4', code: 'KV1-261223-00064', title: 'XECA · KV1-261223-00064', body: 'Cần làm: Chốt lịch nhận hàng tại bến')));
-  Timer(const Duration(seconds: 30), () => PushService.instance.emitForegroundForTest(const PushTarget(
-      requestId: 'd9', code: 'KV1-261223-00063', title: 'XECA · KV1-261223-00063', body: 'Tài xế XECA đã tới bến')));
 }
 // @moi-cuoi
 

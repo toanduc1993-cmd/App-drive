@@ -793,23 +793,23 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
       children: [
         Text('Ảnh', style: AppTheme.sora(size: 15)),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final k in kinds)
-              OutlinedButton.icon(
-                key: _k(F.photo(k)),
-                style: missing(k)
-                    ? OutlinedButton.styleFrom(foregroundColor: AppColors.red, side: const BorderSide(color: AppColors.red, width: 2))
-                    : null,
-                icon: const Icon(Icons.photo_camera_outlined),
-                label: Text('${photoKindLabel[k]}${spec.requiredPhotoKinds.contains(k) ? ' (phải có)' : ''}'),
-                onPressed: () => _takePhoto(k),
-              ),
-          ],
-        ),
-        for (final e in errs) _errText(e.message),
+        // Chữ đỏ nằm ngay dưới đúng nút ảnh còn thiếu (không dồn xuống dưới cả cụm nút).
+        for (final k in kinds) ...[
+          if (k != kinds.first) const SizedBox(height: 8),
+          OutlinedButton.icon(
+            key: _k(F.photo(k)),
+            style: missing(k)
+                ? OutlinedButton.styleFrom(foregroundColor: AppColors.red, side: const BorderSide(color: AppColors.red, width: 2))
+                : null,
+            icon: const Icon(Icons.photo_camera_outlined),
+            label: Text('${photoKindLabel[k]}${spec.requiredPhotoKinds.contains(k) ? ' (phải có)' : ''}'),
+            onPressed: () => _takePhoto(k),
+          ),
+          for (final e in errs)
+            if (e.field == F.photo(k)) _errText(e.message),
+        ],
+        for (final e in errs)
+          if (!kinds.any((k) => e.field == F.photo(k))) _errText(e.message),
         if (_uploading.isNotEmpty)
           Padding(
             key: const Key('photo-uploading-note'),
