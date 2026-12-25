@@ -159,7 +159,11 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
 
   // ── Kiểm, báo lỗi, cuộn ─────────────────────────────────────────────────────
 
-  List<FormIssue> _check() => checkForm(spec, d, _s);
+  /// B7: giao được hàng → màn này gửi cả "đã giao" và "hoàn tất" (bước 18 + 19).
+  bool get _combo => deliverWithComplete(spec, d, _s);
+  final String _opId2 = uuidV4();
+
+  List<FormIssue> _check({bool later = false}) => [...checkForm(spec, d, _s), if (_combo && !later) ...completeIssues(_s)];
 
   void _recheck([String? edited]) {
     if (!mounted) return;
@@ -202,7 +206,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
     if (f == F.pickupTime) return 'chọn giờ';
     if (f == F.reason) return 'chọn lý do';
     if (f == F.busTrip) return 'rút gọn tên chuyến xe';
-    if (f == 'photo:goods') return spec.name == 'complete' ? 'chụp hàng tại bưu điện' : 'chụp ảnh hàng';
+    if (f == 'photo:goods') return spec.name == 'complete' || spec.name == 'deliver' ? 'chụp hàng tại bưu điện' : 'chụp ảnh hàng';
     if (f == 'photo:receipt') return 'chụp phiếu đã ký';
     if (f == 'photo:damage') return spec.name == 'refuse_handover' ? 'chụp ảnh chỗ hỏng' : 'chụp ảnh chỗ thiếu';
     if (f == 'photo:other') return 'chụp ảnh tại bưu điện';
@@ -388,8 +392,8 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
 
   // ── Gửi ─────────────────────────────────────────────────────────────────────
 
-  Future<void> _submit() async {
-    final issues = _check();
+  Future<void> _submit({bool later = false}) async {
+    final issues = _check(later: later);
     if (issues.isNotEmpty) {
       _showIssues(issues);
       return;
@@ -412,22 +416,51 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
       final account = TokenStorage.normalize(ref.read(sessionProvider).me?.username ?? '');
       final background = _uploading.isNotEmpty;
       if (background) _submitted = true;
+      // B7: gộp thì ảnh phiếu thuộc "hoàn tất"; "chụp sau" thì chỉ gửi "đã giao" (ảnh phiếu nếu có vẫn đi theo "đã giao").
+      final combo = _combo && !later;
+      final input = buildInput(spec, d, _s);
+      if (combo && input['photos'] is List) {
+        input['photos'] = [for (final p in input['photos'] as List) if (p['kind'] != 'receipt') p];
+        if ((input['photos'] as List).isEmpty) input.remove('photos');
+      }
       final item = QueueItem(
         id: _opId, account: account, requestId: d.job.id, requestCode: d.job.code,
-        action: spec.name, title: spec.title, input: buildInput(spec, d, _s),
-        pendingPhotos: [for (final p in _s.photos.where((p) => p.isLocal)) {'path': p.localPath, 'kind': p.kind, ...p.meta()}],
+        action: spec.name, title: spec.title, input: input,
+        pendingPhotos: [
+          for (final p in _s.photos.where((p) => p.isLocal && !(combo && p.kind == 'receipt'))) {'path': p.localPath, 'kind': p.kind, ...p.meta()},
+        ],
         ctx: ctx, createdAt: clientTime,
       );
+      // "Hoàn tất" chỉ gửi sau khi "đã giao" được ghi nhận (hàng đợi giữ thứ tự, dependsOn); ảnh có bản chép riêng.
+      final second = combo ? await _completeItem(account, ctx, clientTime) : null;
       final SubmitResult result;
+      var completeRefused = false;
       if (background) {
         // Ảnh còn đang tải: không bắt tài xế chờ — thao tác vào hàng chờ cùng ảnh, gửi ở nền.
         await SyncQueue.instance.enqueue(item);
+        if (second != null) await SyncQueue.instance.enqueue(second);
         result = SubmitResult.queued;
       } else {
-        result = await SyncQueue.instance.submit(item, expectedVersion: d.version);
+        final r1 = await SyncQueue.instance.submit(item, expectedVersion: d.version);
+        var r = r1;
+        if (second != null) {
+          if (r1 == SubmitResult.queued) {
+            await SyncQueue.instance.enqueue(second);
+          } else {
+            try {
+              r = await SyncQueue.instance.submit(second);
+            } on ApiException catch (e) {
+              // "Đã giao" được ghi nhận, "hoàn tất" bị từ chối → về "chụp sau": đơn ở "Cần làm ngay" với nút "Chụp phiếu, hoàn tất".
+              completeRefused = true;
+              TopNotice.show('Đã lưu phần đã giao. Chưa hoàn tất được: ${e.details.isEmpty ? e.message : serverIssue(e.details.first, d).message}',
+                  color: AppColors.red);
+            }
+          }
+        }
+        result = r;
       }
       if (!mounted) return;
-      _done(result == SubmitResult.queued, photosInBackground: background);
+      _done(result == SubmitResult.queued, photosInBackground: background, action: combo && !completeRefused ? 'complete' : null);
     } on ApiException catch (e) {
       if (!mounted) return;
       await _onApiError(e);
@@ -450,7 +483,20 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
     _showIssues(e.details.isEmpty ? [FormIssue(null, e.message)] : e.details.map((m) => serverIssue(m, d)).toList(), fromServer: true);
   }
 
-  void _done(bool queued, {bool photosInBackground = false}) {
+  Future<QueueItem> _completeItem(String account, Map<String, dynamic> ctx, DateTime clientTime) async {
+    final mine = _s.photos.where((p) => p.kind == 'receipt' || p.kind == 'goods').toList();
+    return QueueItem(
+      id: _opId2, account: account, requestId: d.job.id, requestCode: d.job.code, action: 'complete',
+      title: actionSpecs['complete']!.title,
+      input: {if (mine.any((p) => !p.isLocal)) 'photos': [for (final p in mine.where((p) => !p.isLocal)) p.toJson()]},
+      pendingPhotos: [
+        for (final p in mine.where((p) => p.isLocal)) {'path': await SyncQueue.keepPhoto(File(p.localPath!)), 'kind': p.kind, ...p.meta()},
+      ],
+      ctx: {...ctx, 'op_id': _opId2}, createdAt: clientTime.add(const Duration(milliseconds: 1)), dependsOn: _opId,
+    );
+  }
+
+  void _done(bool queued, {bool photosInBackground = false, String? action}) {
     if (spec.name == 'request_handover') {
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => HandoverScreen(requestId: d.job.id, initial: d, sentAt: DateTime.now(), code: _s.shownHandoverCode)),
@@ -459,7 +505,8 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
       return;
     }
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => DoneScreen(action: spec.name, detail: d, queued: queued, photosInBackground: photosInBackground)),
+      MaterialPageRoute(
+          builder: (_) => DoneScreen(action: action ?? spec.name, detail: d, queued: queued, photosInBackground: photosInBackground)),
       result: true,
     );
   }
@@ -511,7 +558,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
         ),
       ),
       bottomNavigationBar: BottomBar(
-        label: spec.name == 'schedule' ? _scheduleButton : _buttonOf(spec),
+        label: spec.name == 'schedule' ? _scheduleButton : (_combo ? 'Đã giao xong, hoàn tất đơn' : _buttonOf(spec)),
         onPressed: _submit,
         busy: _busy,
         danger: danger,
@@ -715,13 +762,29 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
             _recheck(F.receiverName);
           },
         ), border: false));
+        // B7: ảnh phiếu và ảnh hàng của bước 19 trên cùng màn (giao được hàng). "Bên nhận không ký" giữ nghĩa cũ (no_signature).
+        if (_combo) out.addAll(_photoSection('receipt', 'Chụp 3 liên phiếu đã ký', 'Chụp phiếu đã ký', doneLabel: 'Đã chụp phiếu đã ký'));
         out.add(CheckboxListTile(
+          key: const Key('no-signature'),
           contentPadding: EdgeInsets.zero,
           value: _s.noSignature,
           onChanged: (v) => setState(() => _s.noSignature = v == true),
-          title: Text('Bên nhận không ký', style: AppTheme.manrope(size: 16, weight: FontWeight.w700)),
+          title: Text('Bưu điện không ký phiếu (chụp phiếu chưa ký)', style: AppTheme.manrope(size: 16, weight: FontWeight.w700)),
           controlAffinity: ListTileControlAffinity.leading,
         ));
+        if (_combo) {
+          out.add(Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              key: const Key('btn-later'),
+              style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(44, 44), alignment: Alignment.centerLeft),
+              onPressed: _busy ? null : () => _submit(later: true),
+              child: Text('Chưa chụp được phiếu? Lưu phần đã giao, chụp sau',
+                  style: AppTheme.manrope(size: 16, weight: FontWeight.w800, color: AppColors.brand)),
+            ),
+          ));
+          out.addAll(_photoSection('goods', 'Chụp hàng tại bưu điện', 'Chụp ảnh hàng'));
+        }
       case 'complete':
         out.addAll(_photoSection('receipt', 'Chụp 3 liên phiếu đã ký', 'Chụp phiếu đã ký', doneLabel: 'Đã chụp phiếu đã ký'));
         out.addAll(_photoSection('goods', 'Chụp hàng tại bưu điện', 'Chụp ảnh hàng'));
@@ -982,7 +1045,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
         border: false,
       ),
       if (ps.any((p) => p.localPath != null && _uploading.contains(p.localPath)))
-        const SizedBox(key: Key('photo-uploading-note'), height: 0),
+        SizedBox(key: Key('photo-uploading-note-$kind'), height: 0),
       _thumbs(ps),
     ];
   }

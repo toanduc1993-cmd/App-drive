@@ -345,6 +345,25 @@ List<String> validateForm(ActionSpec spec, RequestDetail d, ActionFormState s) =
 FormIssue serverIssue(String message, [RequestDetail? d]) => serverIssueFor(message, d);
 
 /// Dựng `input` gửi `kv.request.act` (SPEC XECA §4.2).
+/// Đợt B (B7) — bước 18 và 19 trên một màn: tổng số thực giao (0 = bưu điện từ chối hết → chỉ gửi deliver, đơn trả về kho).
+num deliveredTotal(ActionSpec spec, RequestDetail d, ActionFormState s) {
+  final ref = referenceQty(spec, d);
+  return d.lines.fold<num>(0, (a, l) => a + (s.lines[l.id]?.qty ?? ref[l.id] ?? 0));
+}
+
+/// B7: gửi luôn "hoàn tất" (complete) sau "đã giao" (deliver) — có giao được hàng và tài xế không chọn "chụp sau".
+bool deliverWithComplete(ActionSpec spec, RequestDetail d, ActionFormState s) =>
+    spec.name == 'deliver' && deliveredTotal(spec, d, s) > 0;
+
+/// B7: phần kiểm thêm của bước 19 khi gộp (ảnh phiếu, ảnh hàng — như màn "Chụp phiếu, hoàn tất").
+List<FormIssue> completeIssues(ActionFormState s) => [
+      for (final kind in actionSpecs['complete']!.requiredPhotoKinds)
+        if (!s.photos.any((p) => p.kind == kind))
+          FormIssue(F.photo(kind), kind == 'receipt'
+              ? 'Chưa chụp phiếu — bấm "Chụp phiếu đã ký"; chưa chụp được thì bấm "Chưa chụp được phiếu? Lưu phần đã giao, chụp sau"'
+              : 'Chưa chụp ảnh hàng — bấm "Chụp ảnh hàng" để chụp'),
+    ];
+
 Map<String, dynamic> buildInput(ActionSpec spec, RequestDetail d, ActionFormState s) {
   final input = <String, dynamic>{};
   if (s.reason.trim().isNotEmpty) input['reason'] = s.reason.trim();

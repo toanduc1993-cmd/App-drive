@@ -438,6 +438,118 @@ void main() {
     });
   });
 
+  group('Đợt B (B7) — bước 18 và 19 trên một màn: "đã giao" rồi "hoàn tất"', () {
+    RequestDetail post() => RequestDetail.fromJson({
+          'request': {'id': 'r3', 'code': 'KV2-THU-3', 'leg': 2, 'status': 'shipped', 'version': 6, 'meta': {}},
+          'hub': {'code': 'SN', 'name': 'Sao Nghệ', 'partner': 'Sao Nghệ'},
+          'lines': [{'id': 'p1', 'product_code': 'NRC36', 'product_name': 'Nước rửa chén 3,6kg', 'unit': 'can', 'qty': 60, 'lot': '0516B'}],
+          'checkpoints': [
+            {'step': 17, 'action': 'ship', 'actor': 'taixe.sn', 'lines': [{'request_line': 'p1', 'qty': 60}]},
+          ],
+          'documents': [{'kind': 'px', 'no': 'PX-78', 'status': 'received_by_driver', 'step': 17}],
+          'driver_actions': ['deliver', 'delivery_failed'],
+        });
+    http.Response refuse(String detail) => http.Response(
+        jsonEncode({'data': null, 'error': {'code': 'EXECUTE_ERROR', 'message': 'VALIDATION', 'details': [detail]}, 'meta': {}}), 200,
+        headers: {'content-type': 'application/json; charset=utf-8'});
+
+    Future<void> fillDelivery(WidgetTester tester) async {
+      position = (lat: 18.97, lng: 105.6);
+      await openScreen(tester, () => ActionFormScreen(spec: actionSpecs['deliver']!, detail: post()), size: const Size(400, 1400));
+      await tester.tap(find.byKey(const Key('btn-all-ok')));
+      await tester.enterText(find.byKey(const Key('receiver-name')), 'chị Lan');
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('một nút "Đã giao xong, hoàn tất đơn": thiếu ảnh phiếu / ảnh hàng thì báo; đủ thì gửi deliver rồi complete', (tester) async {
+      await fillDelivery(tester);
+      expect(find.descendant(of: submit(), matching: find.text('Đã giao xong, hoàn tất đơn')), findsOneWidget);
+      expect(find.text('Bưu điện không ký phiếu (chụp phiếu chưa ký)'), findsOneWidget);
+      expect(find.byKey(const Key('btn-later')), findsOneWidget);
+      await tester.tap(submit());
+      await tester.pumpAndSettle();
+      expect(server.acts, isEmpty);
+      expect(find.descendant(of: summary(), matching: find.text('Còn thiếu 2 việc: chụp phiếu đã ký; chụp hàng tại bưu điện.')), findsOneWidget);
+
+      await tapReal(tester, find.byKey(const Key('photo-receipt')));
+      await tapReal(tester, find.byKey(const Key('photo-goods')));
+      await tester.pumpAndSettle();
+      await tapReal(tester, submit());
+      await tester.pumpAndSettle();
+      expect(server.acts.map((a) => a[1]), ['deliver', 'complete'], reason: '"hoàn tất" chỉ gửi sau khi "đã giao" được ghi nhận');
+      final deliver = server.acts[0][2] as Map, complete = server.acts[1][2] as Map;
+      expect(deliver['confirm_by'], 'chị Lan');
+      expect((deliver['photos'] as List).map((p) => p['kind']), ['goods'], reason: 'ảnh phiếu thuộc bước 19');
+      expect((complete['photos'] as List).map((p) => p['kind']).toSet(), {'receipt', 'goods'});
+      expect((server.acts[1][3] as Map).containsKey('expected_version'), isFalse);
+      expect(find.text('Đã giao xong, hoàn tất đơn'), findsOneWidget, reason: 'màn "Xong" của bước 19');
+      stopTimers();
+    });
+
+    testWidgets('"Chưa chụp được phiếu? Lưu phần đã giao, chụp sau": chỉ gửi deliver, không bắt ảnh phiếu', (tester) async {
+      await fillDelivery(tester);
+      await tapReal(tester, find.byKey(const Key('btn-later')));
+      await tester.pumpAndSettle();
+      expect(server.acts.map((a) => a[1]), ['deliver']);
+      expect(find.text('Đã lưu phần đã giao'), findsOneWidget);
+      stopTimers();
+    });
+
+    testWidgets('"Bưu điện không ký phiếu" giữ nghĩa cũ: deliver kèm no_signature, vẫn chụp phiếu (chưa ký) và hoàn tất', (tester) async {
+      await fillDelivery(tester);
+      await tester.tap(find.byKey(const Key('no-signature')));
+      await tapReal(tester, find.byKey(const Key('photo-receipt')));
+      await tapReal(tester, find.byKey(const Key('photo-goods')));
+      await tester.pumpAndSettle();
+      await tapReal(tester, submit());
+      await tester.pumpAndSettle();
+      expect(server.acts.map((a) => a[1]), ['deliver', 'complete']);
+      expect((server.acts[0][2] as Map)['no_signature'], isTrue);
+      stopTimers();
+    });
+
+    testWidgets('"đã giao" được, "hoàn tất" bị từ chối → về "chụp sau", không bắt nhập lại', (tester) async {
+      server.onAct = (args) => args[1] == 'complete' ? refuse('Bắt buộc ảnh biên bản/phiếu giao đã ký') : ok({'status': 'ok'});
+      await fillDelivery(tester);
+      await tapReal(tester, find.byKey(const Key('photo-receipt')));
+      await tapReal(tester, find.byKey(const Key('photo-goods')));
+      await tester.pumpAndSettle();
+      await tapReal(tester, submit());
+      await tester.pumpAndSettle();
+      expect(server.acts.map((a) => a[1]), ['deliver', 'complete']);
+      expect(find.text('Đã lưu phần đã giao'), findsOneWidget, reason: 'màn "Xong" của bước 18: nút "Chụp phiếu, hoàn tất" ở "Cần làm ngay"');
+      expect(SyncQueue.instance.items, isEmpty, reason: 'không giữ lại thao tác bị từ chối để gửi lại');
+      stopTimers();
+    });
+
+    testWidgets('ảnh còn đang tải khi bấm: cả hai vào hàng đợi, "hoàn tất" chờ "đã giao" (cùng thứ tự, ảnh chép riêng)', (tester) async {
+      api = FakeApi(hold: Completer<void>());
+      await fillDelivery(tester);
+      await tapReal(tester, find.byKey(const Key('photo-receipt')));
+      await tapReal(tester, find.byKey(const Key('photo-goods')));
+      await tapReal(tester, submit());
+      final items = SyncQueue.instance.items;
+      expect(items.map((i) => i.action), ['deliver', 'complete']);
+      expect(items[1].dependsOn, items[0].id);
+      expect(items[0].pendingPhotos.map((p) => p['kind']), ['goods']);
+      expect(items[1].pendingPhotos.map((p) => p['kind']).toSet(), {'receipt', 'goods'});
+      final goods0 = items[0].pendingPhotos.single['path'];
+      expect(items[1].pendingPhotos.where((p) => p['kind'] == 'goods').single['path'], isNot(goods0));
+      stopTimers();
+    });
+
+    test('bưu điện nhận 0 (trả về kho): chỉ gửi deliver, không có bước "hoàn tất"', () {
+      final d = post();
+      final spec = actionSpecs['deliver']!;
+      final s = initialState(spec, d)..lines['p1']!.qty = 0;
+      expect(deliveredTotal(spec, d, s), 0);
+      expect(deliverWithComplete(spec, d, s), isFalse);
+      s.lines['p1']!.qty = 58;
+      expect(deliverWithComplete(spec, d, s), isTrue);
+      expect(deliverWithComplete(actionSpecs['delivery_failed']!, d, s), isFalse);
+    });
+  });
+
   group('Sửa lỗi A2 — chỉ xoá bản đếm khi máy chủ đã ghi nhận', () {
     http.Response refuse(String code) => http.Response(jsonEncode({'data': null, 'error': {'code': code, 'message': 'x'}, 'meta': {}}),
         200, headers: {'content-type': 'application/json; charset=utf-8'});
