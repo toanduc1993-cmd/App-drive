@@ -1,10 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../config/app_config.dart';
 import '../../models/action_spec.dart';
+import '../../models/job_view.dart';
 import '../../models/labels.dart';
 import '../../models/models.dart';
 import '../../providers/providers.dart';
@@ -14,20 +17,24 @@ import '../../services/sync_queue.dart';
 import '../../services/token_storage.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/format.dart';
-import '../../widgets/account_badge.dart';
 import '../../widgets/account_switcher.dart';
 import '../../widgets/error_view.dart';
-import '../../widgets/ui_kit.dart';
-import 'action_form_screen.dart';
+import '../../widgets/flow_kit.dart';
+import 'open_action.dart';
 import 'photo_viewer.dart';
+import 'urls.dart';
+export 'urls.dart' show absoluteUrl;
 
-/// Chi tiết yêu cầu (SPEC app tài xế §4.3). Nút thao tác lấy từ `driver_actions` server trả về.
-///
-/// 1.1.2+10: tự tải lại khi quay lại màn này (từ màn nhập, màn xem ảnh, hoặc mở lại ứng dụng) và khi có thông báo đẩy của
-/// đúng đơn này (PushListener làm mới `detailProvider`) — tài xế không phải tự kéo để tải lại.
+final _hm = DateFormat('HH:mm');
+
+/// Chi tiết đơn (đợt B, bản phác 02 và 09): tóm tắt, một dòng tiến độ việc của mình, nơi lấy / nơi giao có chỉ đường và gọi,
+/// hàng mỗi mặt hàng một dòng (bấm mới mở các lô), "Xem tờ khai điện tử". Bỏ nhật ký các bước.
+/// Chưa tới lượt (09): nói đang chờ ai, sau đó mình làm gì; tự tải lại mỗi 20 giây, không có nút tải lại.
+/// [autoOpen]: mở từ thông báo đẩy — tải xong thì vào thẳng màn việc cần làm (quay lại là về chi tiết).
 class JobDetailScreen extends ConsumerStatefulWidget {
-  const JobDetailScreen({super.key, required this.requestId});
+  const JobDetailScreen({super.key, required this.requestId, this.autoOpen = false});
   final String requestId;
+  final bool autoOpen;
 
   @override
   ConsumerState<JobDetailScreen> createState() => _JobDetailScreenState();
@@ -36,11 +43,15 @@ class JobDetailScreen extends ConsumerStatefulWidget {
 class _JobDetailScreenState extends ConsumerState<JobDetailScreen> with RouteAware, WidgetsBindingObserver {
   String get requestId => widget.requestId;
   ModalRoute<void>? _route;
+  Timer? _timer;
+  DateTime? _reloadedAt;
+  bool _autoOpened = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _timer = Timer.periodic(const Duration(seconds: 20), (_) => _tick());
   }
 
   @override
@@ -55,67 +66,461 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> with RouteAwa
 
   @override
   void dispose() {
+    _timer?.cancel();
     SessionManager.routeObserver.unsubscribe(this);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
-  /// Màn phía trên vừa đóng → quay lại màn này.
-  @override
-  void didPopNext() => ref.invalidate(detailProvider(requestId));
+  /// Chỉ tự tải lại khi màn này đang hiện và chưa tới lượt mình (màn chờ).
+  void _tick() {
+    if (!mounted || !(_route?.isCurrent ?? true)) return;
+    final d = ref.read(detailProvider(requestId)).valueOrNull;
+    if (d == null || _action(d) != null) return;
+    _reload();
+  }
 
-  /// Mở lại ứng dụng khi đang ở màn này.
+  void _reload() {
+    ref.invalidate(detailProvider(requestId));
+    setState(() => _reloadedAt = DateTime.now());
+  }
+
+  @override
+  void didPopNext() => _reload();
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && (_route?.isCurrent ?? true)) ref.invalidate(detailProvider(requestId));
+    if (state == AppLifecycleState.resumed && (_route?.isCurrent ?? true)) _reload();
+  }
+
+  String? _action(RequestDetail d) =>
+      primaryAction(d.job, pendingDiff: d.doc('bbcl', step: 9)?.status == 'pending');
+
+  void _maybeAutoOpen(RequestDetail d) {
+    if (!widget.autoOpen || _autoOpened) return;
+    _autoOpened = true;
+    final a = _action(d);
+    // "Tôi đã tới bến" gửi thẳng — không tự gửi từ thông báo, để tài xế tự bấm khi đã tới.
+    if (a == null || a == 'request_handover' || !canOpen(a)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) openAction(context, ref, d, a);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final detail = ref.watch(detailProvider(requestId));
-    Future<void> reload() async => ref.invalidate(detailProvider(requestId));
+    final d = detail.valueOrNull;
+    if (d != null) _maybeAutoOpen(d);
+    final code = d == null ? null : splitCode(d.job.code);
     return Scaffold(
       appBar: AppBar(
-        title: Text(detail.valueOrNull?.job.code ?? 'Chi tiết'),
-        actions: const [Padding(padding: EdgeInsets.only(right: 8), child: Center(child: AccountBadge()))],
+        title: code == null
+            ? const Text('Chi tiết đơn')
+            : Text.rich(TextSpan(children: [
+                TextSpan(text: 'Mã đơn ${code.head}', style: AppTheme.manrope(size: 16, color: AppColors.inkSoft)),
+                TextSpan(text: code.tail, style: AppTheme.sora(size: 19)),
+              ])),
       ),
       body: detail.when(
+        skipLoadingOnReload: true,
+        skipLoadingOnRefresh: true,
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => ErrorView(message: '$e', onRetry: reload),
-        data: (d) => RefreshIndicator(
-          onRefresh: reload,
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
-            children: [
-              if (visibleActions(d).isEmpty && AppConfig.instance.multiAccountEnabled) _SwitchHint(requestId: requestId),
-              _PendingSync(requestId: requestId),
-              _Header(d: d),
-              if (d.job.leg == 1 && d.counterpart != null && !d.counterpart!.isEmpty) ...[
-                const SizedBox(height: 12),
-                _Counterpart(requestId: requestId, c: d.counterpart!),
-              ],
-              if (d.documents.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                _Documents(d: d),
-              ],
-              if (d.handoverCode != null && d.handoverCode!.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                _HandoverCode(code: d.handoverCode!),
-              ],
-              const SizedBox(height: 12),
-              _Lines(d: d),
-              const SizedBox(height: 12),
-              _Timeline(d: d),
-            ],
-          ),
-        ),
+        error: (e, _) => ErrorView(message: '$e', onRetry: () async => _reload()),
+        data: (d) => _body(d),
       ),
-      bottomNavigationBar: detail.valueOrNull == null ? null : _ActionBar(d: detail.value!),
+      bottomNavigationBar: d == null ? null : _bottom(d),
+    );
+  }
+
+  Widget _body(RequestDetail d) {
+    final j = d.job;
+    final action = _action(d);
+    final done = action == null && myPartDone(j);
+    final g = summaryOf(j, cached: d);
+    final t = cardTitle(j, g);
+    final prog = progressOf(j);
+    final waiting = action == null && !done;
+    return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+      const OfflineStrip(),
+      if (visibleActions(d).isEmpty && AppConfig.instance.multiAccountEnabled) _SwitchHint(requestId: requestId),
+      _PendingSync(requestId: requestId),
+      FlowCard(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Align(alignment: Alignment.centerLeft, child: KindTag(text: kindLabel(j), post: j.leg == 2)),
+          const SizedBox(height: 10),
+          Text.rich(TextSpan(children: [
+            TextSpan(text: t.head, style: AppTheme.sora(size: 22)),
+            if (t.rest != null) TextSpan(text: ' ${t.rest}', style: AppTheme.sora(size: 22, weight: FontWeight.w600, color: AppColors.inkSoft)),
+          ])),
+          const SizedBox(height: 12),
+          Row(children: [
+            Expanded(child: _Tile(big: g.weight == null ? '—' : '${formatQty(g.weight)} kg', small: 'Khối lượng')),
+            const SizedBox(width: 12),
+            Expanded(
+              child: g.packs != null
+                  ? _Tile(big: '${g.packs} kiện', small: '${g.count} mặt hàng')
+                  : _Tile(big: '${productsOf(d.lines).length} mặt hàng', small: 'Xem ở dưới'),
+            ),
+          ]),
+        ]),
+      ),
+      const SizedBox(height: 12),
+      if (waiting) ...[
+        _WaitingCard(j: j),
+        const SizedBox(height: 12),
+        _NextTasks(j: j),
+      ] else if (done)
+        FlowCard(
+          key: const Key('my-part-done'),
+          color: AppColors.tintGreen,
+          child: Row(children: [
+            const Icon(Icons.check_circle, color: AppColors.green, size: 28),
+            const SizedBox(width: 12),
+            Expanded(child: Text(prog.now, style: AppTheme.sora(size: 17))),
+          ]),
+        )
+      else
+        FlowCard(
+          key: const Key('progress'),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              for (var i = 0; i < prog.total; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                Expanded(
+                  child: Container(
+                    height: 9,
+                    decoration: BoxDecoration(color: i <= prog.index ? AppColors.brand : AppColors.line, borderRadius: BorderRadius.circular(6)),
+                  ),
+                ),
+              ],
+            ]),
+            const SizedBox(height: 12),
+            Text(prog.now, style: AppTheme.sora(size: 17)),
+            if (prog.next != null) Text(prog.next!, style: AppTheme.manrope(size: 16, color: AppColors.inkSoft)),
+          ]),
+        ),
+      const SizedBox(height: 12),
+      if (!waiting) ..._places(d),
+      _Goods(d: d),
+      if (d.doc('tokhai') != null) ...[
+        const SizedBox(height: 12),
+        _LinkRow(
+          key: const Key('open-tokhai'),
+          text: 'Xem tờ khai điện tử',
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TokhaiScreen(d: d))),
+        ),
+      ],
+      _Photos(d: d),
+      if (waiting)
+        Padding(
+          padding: const EdgeInsets.only(top: 14),
+          child: Text('Tự cập nhật lúc ${_hm.format(_reloadedAt ?? DateTime.now())}', key: const Key('auto-updated'),
+              textAlign: TextAlign.center, style: AppTheme.manrope(size: 16, weight: FontWeight.w700, color: AppColors.inkSoft)),
+        ),
+    ]);
+  }
+
+  List<Widget> _places(RequestDetail d) {
+    final j = d.job;
+    final p = partnerName(j);
+    final now = DateTime.now();
+    final arrive = DateTime.tryParse(j.hnArriveTime ?? '')?.toLocal();
+    final pick = DateTime.tryParse(j.pickupTime ?? '')?.toLocal();
+    final c = d.counterpart;
+    final blocks = <Widget>[];
+    if (j.leg == 2) {
+      blocks.add(PlaceBlock(label: 'Lấy hàng ở', name: j.pickup.name, sub: j.pickup.address,
+          directions: () => openDirections(j.pickup.name, j.pickup.address), callLabel: 'Gọi kho', phone: j.pickup.contactPhone));
+      blocks.add(PlaceBlock(label: 'Giao cho', name: j.drop.name, sub: j.drop.address,
+          directions: () => openDirections(j.drop.name, j.drop.address), callLabel: 'Gọi bưu điện', phone: j.drop.contactPhone));
+    } else if (j.iAmXeca && !j.iAmPartner) {
+      blocks.add(PlaceBlock(label: 'Lấy hàng ở', name: j.pickup.name, sub: j.pickup.address,
+          directions: () => openDirections(j.pickup.name, j.pickup.address), callLabel: 'Gọi thủ kho', phone: j.pickup.contactPhone));
+      blocks.add(PlaceBlock(
+        label: arrive == null ? 'Giao cho' : 'Giao cho · trước ${_hm.format(arrive)} ${dayWord(arrive, now)}',
+        name: 'Xe $p, ${stationName(j)}',
+        sub: (c?.name ?? '').isEmpty ? 'Tài xế $p nhận tại bến' : 'Người nhận: ${c!.name}',
+        directions: () => openDirections(stationName(j)),
+        callLabel: 'Gọi người nhận',
+        phone: c?.phone,
+      ));
+      if (c != null && c.changedAt != null) blocks.add(_ReceiverChanged(requestId: requestId, at: c.changedAt!));
+    } else {
+      blocks.add(PlaceBlock(
+        label: pick == null ? 'Nhận hàng ở' : 'Nhận hàng ở · ${_hm.format(pick)} ${dayWord(pick, now)}',
+        name: stationName(j),
+        sub: [if ((j.busTrip ?? '').isNotEmpty) 'Chuyến ${j.busTrip}', 'Tài xế XECA giao tại bến'].join(' · '),
+        directions: () => openDirections(stationName(j)),
+      ));
+      blocks.add(PlaceBlock(label: 'Chở về', name: j.drop.name, sub: j.drop.address,
+          directions: () => openDirections(j.drop.name, j.drop.address), callLabel: 'Gọi kho', phone: j.drop.contactPhone));
+    }
+    return [for (final b in blocks) Padding(padding: const EdgeInsets.only(bottom: 12), child: b)];
+  }
+
+  Widget? _bottom(RequestDetail d) {
+    final a = _action(d);
+    if (a == null) {
+      final phone = d.job.leg == 1 && d.job.iAmXeca ? d.job.pickup.contactPhone : null;
+      if ((phone ?? '').isEmpty) return null;
+      return SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: SmallAction(icon: Icons.call_outlined, label: 'Gọi ${d.job.pickup.name}', onTap: () => callPhone(phone!)),
+        ),
+      );
+    }
+    if (!canOpen(a)) return null;
+    return BottomBar(label: cardButton(a), onPressed: () => openAction(context, ref, d, a));
+  }
+}
+
+class _Tile extends StatelessWidget {
+  const _Tile({required this.big, required this.small});
+  final String big;
+  final String small;
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(color: AppColors.tintBlue, borderRadius: BorderRadius.circular(14)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(big, style: AppTheme.sora(size: 20)),
+          Text(small, style: AppTheme.manrope(size: 15, color: AppColors.inkSoft)),
+        ]),
+      );
+}
+
+/// 09 — "Chưa tới lượt bạn".
+class _WaitingCard extends StatelessWidget {
+  const _WaitingCard({required this.j});
+  final Job j;
+  @override
+  Widget build(BuildContext context) {
+    final w = waitingOf(j);
+    const ink = Color(0xFF7A4A00);
+    return FlowCard(
+      key: const Key('waiting-card'),
+      color: AppColors.tintAmber,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.schedule, color: ink, size: 28),
+          const SizedBox(width: 10),
+          Text('Chưa tới lượt bạn', style: AppTheme.sora(size: 19, color: ink)),
+        ]),
+        const SizedBox(height: 8),
+        Text.rich(TextSpan(style: AppTheme.manrope(size: 16, color: ink), children: [
+          const TextSpan(text: 'Đang chờ '),
+          TextSpan(text: w.who, style: AppTheme.manrope(size: 16, weight: FontWeight.w800, color: ink)),
+          const TextSpan(text: '. '),
+          if (w.next != null) ...[
+            const TextSpan(text: 'Xong việc đó, điện thoại sẽ báo và màn này hiện nút '),
+            TextSpan(text: w.next, style: AppTheme.manrope(size: 16, weight: FontWeight.w800, color: ink)),
+            const TextSpan(text: '. '),
+          ],
+          const TextSpan(text: 'Bạn chưa cần làm gì.'),
+        ])),
+      ]),
     );
   }
 }
 
-/// Thao tác của yêu cầu này đang chờ đồng bộ (SPEC §4.8).
+class _NextTasks extends StatelessWidget {
+  const _NextTasks({required this.j});
+  final Job j;
+  @override
+  Widget build(BuildContext context) {
+    final tasks = myTasks(j);
+    final from = myTaskIndex(j).clamp(0, tasks.length);
+    final rest = tasks.sublist(from);
+    if (rest.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: FlowCard(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Sau đó bạn làm ${rest.length} việc', style: AppTheme.sora(size: 17)),
+          const SizedBox(height: 6),
+          for (final (i, t) in rest.indexed)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('${i + 1}. ${t[0].toUpperCase()}${t.substring(1)}', style: AppTheme.manrope(size: 16, color: AppColors.inkSoft)),
+            ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Hàng trong đơn: mỗi mặt hàng một dòng, bấm mới mở các lô; dòng tổng không cộng lẫn đơn vị.
+class _Goods extends StatefulWidget {
+  const _Goods({required this.d});
+  final RequestDetail d;
+  @override
+  State<_Goods> createState() => _GoodsState();
+}
+
+class _GoodsState extends State<_Goods> {
+  final Set<String> _open = {};
+  @override
+  Widget build(BuildContext context) {
+    final ps = productsOf(widget.d.lines);
+    final w = widget.d.job.totalWeight;
+    return FlowCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Hàng trong đơn', style: AppTheme.sora(size: 17)),
+        const SizedBox(height: 4),
+        for (final p in ps) ...[
+          InkWell(
+            key: Key('product-${p.code}'),
+            onTap: p.lots.length > 1 || p.lots.first.lot != null
+                ? () => setState(() => _open.contains(p.code) ? _open.remove(p.code) : _open.add(p.code))
+                : null,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: kMinTouch),
+              child: Row(children: [
+                Expanded(child: Text(p.name, style: AppTheme.manrope(size: 16))),
+                const SizedBox(width: 10),
+                Text(qtyUnit(p.qty, p.unit), style: AppTheme.manrope(size: 16, weight: FontWeight.w800)),
+                if (p.lots.length > 1 || p.lots.first.lot != null)
+                  Icon(_open.contains(p.code) ? Icons.expand_less : Icons.chevron_right, color: AppColors.inkSoft),
+              ]),
+            ),
+          ),
+          if (_open.contains(p.code))
+            Container(
+              margin: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: BoxDecoration(color: AppColors.tintBlue, borderRadius: BorderRadius.circular(12)),
+              child: Column(children: [
+                for (final (i, l) in p.lots.indexed)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    child: Row(children: [
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('Lô ${i + 1}', style: AppTheme.manrope(size: 16)),
+                          if ((l.lot ?? '').isNotEmpty || l.expiredDate != null)
+                            Text([if ((l.lot ?? '').isNotEmpty) 'Mã lô ${l.lot}', if (l.expiredDate != null) 'hạn dùng ${formatDate(l.expiredDate)}'].join(' · '),
+                                style: AppTheme.manrope(size: 15, color: AppColors.secondary)),
+                        ]),
+                      ),
+                      Text(qtyUnit(l.qty, l.unit), style: AppTheme.manrope(size: 16, weight: FontWeight.w800)),
+                    ]),
+                  ),
+              ]),
+            ),
+        ],
+        const Divider(height: 20),
+        Row(children: [
+          Expanded(child: Text('Tổng ${ps.length} mặt hàng', style: AppTheme.sora(size: 16))),
+          if (w != null) Text('${formatQty(w)} kg', style: AppTheme.sora(size: 16)),
+        ]),
+      ]),
+    );
+  }
+}
+
+class _LinkRow extends StatelessWidget {
+  const _LinkRow({super.key, required this.text, required this.onTap});
+  final String text;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+            child: Row(children: [
+              Expanded(child: Text(text, style: AppTheme.sora(size: 17))),
+              const Icon(Icons.chevron_right, color: AppColors.inkSoft),
+            ]),
+          ),
+        ),
+      );
+}
+
+/// Ảnh đã chụp ở đơn (xem lại; đơn đã xong chỉ xem).
+class _Photos extends StatelessWidget {
+  const _Photos({required this.d});
+  final RequestDetail d;
+  @override
+  Widget build(BuildContext context) {
+    final ps = [for (final c in d.checkpoints) ...c.photos.where((p) => p.url.isNotEmpty && p.url != 'null')];
+    if (ps.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: FlowCard(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Ảnh đã chụp · ${ps.length}', style: AppTheme.sora(size: 17)),
+          const SizedBox(height: 10),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final p in ps)
+              InkWell(
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => PhotoViewer(url: absoluteUrl(p.url), title: photoKindLabel[p.kind] ?? 'Ảnh'))),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Image.network(absoluteUrl(p.url), width: 76, height: 76, fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Container(
+                          width: 76, height: 76, color: AppColors.line, child: const Icon(Icons.image_outlined, color: AppColors.inkSoft))),
+                ),
+              ),
+          ]),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Tờ khai điện tử: số, trạng thái và danh mục hàng theo lô (dựng từ dữ liệu đơn, xem được khi mất mạng).
+class TokhaiScreen extends StatelessWidget {
+  const TokhaiScreen({super.key, required this.d});
+  final RequestDetail d;
+  static const _status = {'issued': 'Đã cấp', 'handed_over': 'Đã bàn giao', 'cancelled': 'Đã huỷ'};
+  @override
+  Widget build(BuildContext context) {
+    final tk = d.doc('tokhai');
+    return Scaffold(
+      appBar: AppBar(title: const Text('Tờ khai điện tử')),
+      body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+        FlowCard(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Số ${tk?.no ?? '—'}', style: AppTheme.sora(size: 20)),
+            Text(_status[tk?.status] ?? tk?.status ?? '', style: AppTheme.manrope(size: 16, color: AppColors.inkSoft)),
+            const SizedBox(height: 6),
+            Text('Đơn ${d.job.code}', style: AppTheme.manrope(size: 16)),
+            Text('Từ ${d.job.pickup.name} tới ${d.job.drop.name}', style: AppTheme.manrope(size: 16, color: AppColors.inkSoft)),
+          ]),
+        ),
+        const SizedBox(height: 12),
+        FlowCard(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (final l in d.lines)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(l.productName.isEmpty ? l.productCode : l.productName, style: AppTheme.manrope(size: 16, weight: FontWeight.w700)),
+                      Text([if ((l.lot ?? '').isNotEmpty) 'Lô ${l.lot}', if (l.expiredDate != null) 'hạn dùng ${formatDate(l.expiredDate)}',
+                        if (l.weight != null) '${formatQty(l.weight)} kg'].join(' · '),
+                          style: AppTheme.manrope(size: 15, color: AppColors.secondary)),
+                    ]),
+                  ),
+                  Text(qtyUnit(l.qty, l.unit), style: AppTheme.manrope(size: 16, weight: FontWeight.w800)),
+                ]),
+              ),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Thao tác của đơn này đang chờ gửi (SPEC §4.8).
 class _PendingSync extends ConsumerWidget {
   const _PendingSync({required this.requestId});
   final String requestId;
@@ -130,15 +535,12 @@ class _PendingSync extends ConsumerWidget {
         return Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: AppColors.tintAmber, borderRadius: BorderRadius.circular(12)),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(color: AppColors.tintAmber, borderRadius: BorderRadius.circular(14)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               for (final i in items)
-                Text(
-                    i.pendingPhotos.isNotEmpty
-                        ? 'Đang gửi ảnh ở nền: ${i.title}'
-                        : 'Đã bấm, đang chờ gửi: ${i.title}${i.state == 'waiting' ? ' — ${i.error ?? 'chờ gửi'}' : ''}',
-                    style: AppTheme.manrope(size: 13.5, weight: FontWeight.w700, color: AppColors.inkSoft)),
+                Text(i.pendingPhotos.isNotEmpty ? 'Đang gửi ảnh ở nền: ${i.title}' : 'Đã bấm, ứng dụng tự gửi khi có mạng: ${i.title}',
+                    style: AppTheme.manrope(size: 15, weight: FontWeight.w700, color: AppColors.inkSoft)),
             ]),
           ),
         );
@@ -147,7 +549,7 @@ class _PendingSync extends ConsumerWidget {
   }
 }
 
-/// "Chuyển sang X để [thao tác]" khi tài khoản đang dùng hết việc ở yêu cầu này (SPEC §4.6).
+/// "Chuyển sang X để [thao tác]" khi tài khoản đang dùng hết việc ở đơn này (SPEC §4.6, hai tài khoản trên một máy).
 class _SwitchHint extends ConsumerWidget {
   const _SwitchHint({required this.requestId});
   final String requestId;
@@ -158,6 +560,7 @@ class _SwitchHint extends ConsumerWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: FilledButton.tonalIcon(
+        style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(kMinTouch)),
         icon: const Icon(Icons.swap_horiz),
         label: Text('Chuyển sang ${hint.username} để ${hint.actionTitle}'),
         onPressed: () => switchAccountAndGo(context, ref, hint.username, openRequestId: requestId),
@@ -166,56 +569,17 @@ class _SwitchHint extends ConsumerWidget {
   }
 }
 
-class _Header extends StatelessWidget {
-  const _Header({required this.d});
-  final RequestDetail d;
-
-  Future<void> _map(Place p) async {
-    final q = p.lat != null && p.lng != null ? '${p.lat},${p.lng}' : Uri.encodeComponent('${p.name} ${p.address ?? ''}');
-    await launchUrl(Uri.parse('https://www.google.com/maps/search/?api=1&query=$q'), mode: LaunchMode.externalApplication);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final j = d.job;
-    return AppCard(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Expanded(child: Text('Chặng ${j.leg} · ${j.legLabel}', style: AppTheme.manrope(size: 13, color: AppColors.secondary))),
-          StatusBadge(text: j.statusText),
-        ]),
-        const SizedBox(height: 10),
-        for (final (label, p) in [('Lấy hàng', j.pickup), ('Giao đến', j.drop)])
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            title: Text('$label: ${p.name}', style: AppTheme.manrope(size: 14, weight: FontWeight.w700)),
-            subtitle: p.address == null ? null : Text(p.address!),
-            trailing: IconButton(icon: const Icon(Icons.map_outlined), onPressed: () => _map(p)),
-          ),
-        if (j.pickupTime != null) Text('Giờ nhận tại bến: ${formatDateTime(j.pickupTime)}'),
-        if (j.hnArriveTime != null) Text('Tài xế XECA có mặt: ${formatDateTime(j.hnArriveTime)}'),
-        if ((j.busTrip ?? '').isNotEmpty) Text('Chuyến xe khách: ${j.busTrip}'),
-        Text('Ngày yêu cầu: ${formatDate(j.requestedDate)} · ${formatQty(j.totalWeight)} kg'),
-      ]),
-    );
-  }
-}
-
-/// Người của đối tác nhận hàng tại bến (YCBS-01 §5.4): gọi điện, chỉ đường; xem được khi ngoại tuyến (chi tiết đã lưu).
-/// SĐT chỉ có với tài xế XECA được giao và ẩn khi đơn đã đóng (máy chủ quyết định). Người nhận đổi sau lần xem trước
-/// thì hiện băng "Người nhận đã thay đổi".
-class _Counterpart extends StatefulWidget {
-  const _Counterpart({required this.requestId, required this.c});
+/// Người nhận tại bến đổi sau lần xem trước: băng "Người nhận đã thay đổi" (giữ từ 1.1.x).
+class _ReceiverChanged extends StatefulWidget {
+  const _ReceiverChanged({required this.requestId, required this.at});
   final String requestId;
-  final Counterpart c;
+  final DateTime at;
   @override
-  State<_Counterpart> createState() => _CounterpartState();
+  State<_ReceiverChanged> createState() => _ReceiverChangedState();
 }
 
-class _CounterpartState extends State<_Counterpart> {
+class _ReceiverChangedState extends State<_ReceiverChanged> {
   bool _changed = false;
-
   String get _key => AppConfig.instance.ns('receiver_seen:${widget.requestId}');
 
   @override
@@ -225,222 +589,35 @@ class _CounterpartState extends State<_Counterpart> {
   }
 
   Future<void> _check() async {
-    final at = widget.c.changedAt;
-    if (at == null) return;
     final p = await SharedPreferences.getInstance();
     final seen = DateTime.tryParse(p.getString(_key) ?? '');
     if (seen == null) {
-      await p.setString(_key, at.toIso8601String()); // lần xem đầu: chưa có gì để so
+      await p.setString(_key, widget.at.toIso8601String());
       return;
     }
-    if (at.isAfter(seen) && mounted) setState(() => _changed = true);
+    if (widget.at.isAfter(seen) && mounted) setState(() => _changed = true);
   }
 
   Future<void> _ack() async {
     final p = await SharedPreferences.getInstance();
-    await p.setString(_key, widget.c.changedAt!.toIso8601String());
+    await p.setString(_key, widget.at.toIso8601String());
     if (mounted) setState(() => _changed = false);
   }
 
   @override
   Widget build(BuildContext context) {
-    final c = widget.c;
-    return AppCard(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (_changed)
-          Container(
-            margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
-            decoration: BoxDecoration(color: AppColors.tintAmber, borderRadius: BorderRadius.circular(10)),
-            child: Row(children: [
-              Expanded(child: Text('Người nhận đã thay đổi', style: AppTheme.manrope(size: 14, weight: FontWeight.w800, color: AppColors.amber))),
-              TextButton(onPressed: _ack, child: const Text('Đã xem')),
-            ]),
-          ),
-        Text('Người nhận tại bến', style: AppTheme.sora(size: 15)),
-        const SizedBox(height: 6),
-        Row(children: [
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(c.name ?? '—', style: AppTheme.manrope(size: 15, weight: FontWeight.w700)),
-              if ((c.phone ?? '').isNotEmpty) Text(c.phone!, style: AppTheme.manrope(size: 14)),
-              if ((c.time ?? '').isNotEmpty) Text('Hẹn: ${formatDateTime(c.time)}', style: AppTheme.manrope(size: 13)),
-              if ((c.note ?? '').isNotEmpty) Text(c.note!, style: AppTheme.manrope(size: 13, color: AppColors.secondary)),
-            ]),
-          ),
-          if ((c.phone ?? '').isNotEmpty)
-            IconButton.filledTonal(
-              icon: const Icon(Icons.call),
-              onPressed: () => launchUrl(Uri(scheme: 'tel', path: c.phone!.replaceAll(RegExp(r'[^0-9+]'), ''))),
-            ),
-        ]),
-      ]),
-    );
-  }
-}
-
-/// Chứng từ của đơn: tờ khai (b7, b9), phiếu xuất kho PX (b17–b20), biên bản chênh lệch.
-class _Documents extends StatelessWidget {
-  const _Documents({required this.d});
-  final RequestDetail d;
-
-  static const _status = {
-    'issued': 'Đã cấp', 'handed_over': 'Đã bàn giao', 'cancelled': 'Đã huỷ', 'printed': 'Đã in',
-    'received_by_driver': 'Tài xế đã nhận', 'two_returned': 'Đã nhận 02 liên', 'copy3_received': 'Đã nhận liên 3',
-    'pending': 'Chờ xác nhận', 'confirmed': 'Đã xác nhận',
-  };
-  static const _kind = {'tokhai': 'Tờ khai điện tử', 'px': 'Phiếu xuất kho', 'bbcl': 'Biên bản chênh lệch'};
-
-  @override
-  Widget build(BuildContext context) {
-    final docs = [
-      for (final k in const ['tokhai', 'px']) d.doc(k),
-      d.doc('bbcl', step: 9),
-      d.doc('bbcl', step: 12),
-    ].whereType<KvDocument>().toList();
-    if (docs.isEmpty) return const SizedBox.shrink();
-    return AppCard(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Chứng từ', style: AppTheme.sora(size: 15)),
-        const SizedBox(height: 6),
-        for (final doc in docs)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: Text('${_kind[doc.kind] ?? doc.kind} ${doc.no} · ${_status[doc.status] ?? doc.status}',
-                style: AppTheme.manrope(size: 14, weight: doc.status == 'pending' ? FontWeight.w800 : FontWeight.w500,
-                    color: doc.status == 'pending' ? AppColors.amber : AppColors.ink)),
-          ),
-      ]),
-    );
-  }
-}
-
-class _HandoverCode extends StatelessWidget {
-  const _HandoverCode({required this.code});
-  final String code;
-  @override
-  Widget build(BuildContext context) => AppCard(
-        child: Column(children: [
-          Text('Mã bàn giao — đọc cho tài xế đối tác', style: AppTheme.manrope(size: 13, color: AppColors.secondary)),
-          const SizedBox(height: 6),
-          Text(code, style: AppTheme.sora(size: 40, color: AppColors.brand).copyWith(letterSpacing: 8)),
-        ]),
-      );
-}
-
-class _Lines extends StatelessWidget {
-  const _Lines({required this.d});
-  final RequestDetail d;
-  @override
-  Widget build(BuildContext context) {
-    final steps = d.job.leg == 1 ? [7, 9, 12] : [17, 18];
-    final at = {for (final s in steps) s: d.qtyAtStep(s)};
-    return AppCard(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Danh mục hàng', style: AppTheme.sora(size: 15)),
-        const SizedBox(height: 8),
-        for (final l in d.lines) ...[
-          Text('${l.productCode} · ${l.productName}', style: AppTheme.manrope(size: 14, weight: FontWeight.w700)),
-          Text([
-            '${d.job.leg == 1 && d.doc('tokhai') != null ? 'Đã xuất' : 'Yêu cầu'}: ${formatQty(l.qty)} ${l.unit ?? ''}',
-            if (l.lot != null) 'Lô ${l.lot}${l.expiredDate != null ? ' · HSD ${formatDate(l.expiredDate)}' : ''}',
-            for (final s in steps)
-              if (at[s]!.containsKey(l.id)) 'Bước $s: ${formatQty(at[s]![l.id])}',
-          ].join('  ·  '), style: AppTheme.manrope(size: 13, color: AppColors.secondary)),
-          const Divider(),
-        ],
-      ]),
-    );
-  }
-}
-
-class _Timeline extends StatelessWidget {
-  const _Timeline({required this.d});
-  final RequestDetail d;
-  @override
-  Widget build(BuildContext context) {
-    return AppCard(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Nhật ký các bước', style: AppTheme.sora(size: 15)),
-        const SizedBox(height: 8),
-        for (final c in d.checkpoints.reversed)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Bước ${c.step} · ${logLabel(c.action)}', style: AppTheme.manrope(size: 14, weight: FontWeight.w700)),
-              Text('${c.actor} · ${formatDateTime(c.time)}${c.lateSync ? ' · gửi trễ do mất mạng' : ''}',
-                  style: AppTheme.manrope(size: 12.5, color: AppColors.secondary)),
-              if (c.reason != null) Text('Lý do: ${c.reason}', style: AppTheme.manrope(size: 13)),
-              if (c.confirmBy != null) Text('Xác nhận bởi: ${c.confirmBy}', style: AppTheme.manrope(size: 13)),
-              if (c.photos.isNotEmpty)
-                Wrap(spacing: 6, children: [
-                  for (final p in c.photos)
-                    ActionChip(
-                      avatar: const Icon(Icons.image_outlined, size: 16),
-                      label: Text(photoKindLabel[p.kind] ?? 'Ảnh'),
-                      onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => PhotoViewer(url: absoluteUrl(p.url), title: photoKindLabel[p.kind] ?? 'Ảnh'))),
-                    ),
-                ]),
-            ]),
-          ),
-      ]),
-    );
-  }
-}
-
-/// URL ảnh server trả dạng tương đối "/attachments/..." → ghép host của backend.
-String absoluteUrl(String url) {
-  if (url.startsWith('http')) return url;
-  final base = Uri.parse(AppConfig.instance.baseUrl);
-  return '${base.scheme}://${base.authority}$url';
-}
-
-class _ActionBar extends StatelessWidget {
-  const _ActionBar({required this.d});
-  final RequestDetail d;
-
-  @override
-  Widget build(BuildContext context) {
-    final specs = visibleActions(d);
-    if (specs.isEmpty) {
-      // Chưa tới lượt: nói rõ đang chờ ai làm gì (1.1.2+10).
-      return SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            const Icon(Icons.hourglass_empty, size: 18, color: AppColors.secondary),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(waitingText(d), key: const Key('waiting-text'),
-                  style: AppTheme.manrope(size: 14, weight: FontWeight.w700, color: AppColors.inkSoft)),
-            ),
-          ]),
-        ),
-      );
-    }
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+    if (!_changed) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
+        decoration: BoxDecoration(color: AppColors.tintAmber, borderRadius: BorderRadius.circular(12)),
         child: Row(children: [
-          for (final s in specs) ...[
-            Expanded(
-              child: s.danger
-                  ? OutlinedButton(
-                      style: OutlinedButton.styleFrom(foregroundColor: AppColors.red),
-                      onPressed: () => _open(context, s),
-                      child: Text(s.button))
-                  : FilledButton(onPressed: () => _open(context, s), child: Text(s.button)),
-            ),
-            if (s != specs.last) const SizedBox(width: 10),
-          ],
+          Expanded(
+              child: Text('Người nhận tại bến đã thay đổi', style: AppTheme.manrope(size: 16, weight: FontWeight.w800, color: const Color(0xFF7A4A00)))),
+          TextButton(style: TextButton.styleFrom(minimumSize: const Size(kMinTouch * 2, kMinTouch)), onPressed: _ack, child: const Text('Đã xem')),
         ]),
       ),
     );
-  }
-
-  Future<void> _open(BuildContext context, ActionSpec s) async {
-    // Quay lại màn chi tiết thì màn tự tải lại (didPopNext) — không cần tải ở đây.
-    await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => ActionFormScreen(spec: s, detail: d)));
   }
 }

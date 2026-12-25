@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/labels.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
+import '../services/count_store.dart';
 import '../services/offline_store.dart';
 import '../services/sync_queue.dart';
 import '../services/token_storage.dart';
@@ -38,7 +39,11 @@ final jobsProvider = FutureProvider.autoDispose.family<List<Job>, String>((ref, 
           pending.contains(j['id']) ? (cached?.jobs.where((c) => c['id'] == j['id']).firstOrNull ?? j) : j,
       ];
       await OfflineStore.saveJobs(account, filter, merged);
-      if (filter == 'active') unawaited(_prefetch(api, account, merged));
+      if (filter == 'active') {
+        unawaited(_prefetch(api, account, merged));
+        // Bản đếm dở của đơn đã qua bước đếm (hoặc không còn là việc của mình): xoá cùng ảnh trên máy (đợt B mục 2b.4).
+        unawaited(CountStore.prune(account, {for (final j in merged) '${j['id']}': '${j['status']}'}));
+      }
       return merged.map(Job.fromJson).toList();
     }
     return raw.map(Job.fromJson).toList();
@@ -119,4 +124,12 @@ final pendingDiffReportProvider = FutureProvider.autoDispose.family<bool, String
   final cached = await OfflineStore.loadDetail(account, id);
   if (cached == null) return false;
   return RequestDetail.fromJson(cached.detail).doc('bbcl', step: 9)?.status == 'pending';
+});
+
+/// Chi tiết đã lưu trên máy (không gọi máy chủ) — thẻ đơn lấy tên hàng từ đây khi máy chủ chưa gửi trường tên hàng.
+final cachedDetailProvider = FutureProvider.autoDispose.family<RequestDetail?, String>((ref, id) async {
+  final account = _account(ref);
+  if (account == null) return null;
+  final cached = await OfflineStore.loadDetail(account, id);
+  return cached == null ? null : RequestDetail.fromJson(cached.detail);
 });

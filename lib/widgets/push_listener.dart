@@ -88,7 +88,7 @@ class _PushListenerState extends ConsumerState<PushListener> {
     switch (routeFor(t, active, session.accounts)) {
       case PushRoute.open:
         if (session.status != SessionStatus.authenticated) return;
-        await nav.push(MaterialPageRoute(builder: (_) => JobDetailScreen(requestId: t.requestId)));
+        await nav.push(MaterialPageRoute(builder: (_) => JobDetailScreen(requestId: t.requestId, autoOpen: true)));
       case PushRoute.switchAccount:
         await switchAccountAndGo(ctx, ref, t.username!, openRequestId: t.requestId);
       case PushRoute.login:

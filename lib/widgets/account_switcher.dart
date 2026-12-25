@@ -20,7 +20,7 @@ Future<void> switchAccountAndGo(BuildContext context, WidgetRef ref, String user
     return;
   }
   nav.pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const JobsScreen()), (r) => false);
-  if (openRequestId != null) nav.push(MaterialPageRoute(builder: (_) => JobDetailScreen(requestId: openRequestId)));
+  if (openRequestId != null) nav.push(MaterialPageRoute(builder: (_) => JobDetailScreen(requestId: openRequestId, autoOpen: true)));
 }
 
 /// Danh sách tài khoản đã lưu (SPEC app tài xế §4.6).

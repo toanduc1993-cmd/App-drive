@@ -1,0 +1,684 @@
+// Đợt B — giao diện mới cho ứng dụng tài xế (_xem-thu/giao-dien-dot-B). Kiểm thử:
+//   - mục 2b: đếm từng mặt hàng, không chọn sẵn, lưu trên máy theo tài khoản / đơn / bước, kho sửa phiếu, mặt hàng nhiều lô;
+//   - bấm khi còn thiếu: cuộn tới chỗ thiếu, viền đỏ, dòng "Còn thiếu…" trên nút;
+//   - gộp hai thao tác (nhận phiếu + nhận hàng xuất kho; về kho) kể cả thao tác sau bị từ chối;
+//   - bảng ánh xạ lỗi máy chủ "Vì sao / Bạn làm gì"; danh sách việc (nhóm, tìm, tên hàng chính).
+// Kèm các ca của 1.1.2+10 còn đúng ở đợt B (câu chữ, giữ nhắc việc của đơn khác, nhãn, câu "đang chờ").
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:xeca_driver/config/app_config.dart';
+import 'package:xeca_driver/models/action_spec.dart';
+import 'package:xeca_driver/models/labels.dart';
+import 'package:xeca_driver/models/count_state.dart';
+import 'package:xeca_driver/models/job_view.dart';
+import 'package:xeca_driver/models/server_errors.dart';
+import 'package:xeca_driver/screens/jobs/count_screen.dart';
+import 'package:xeca_driver/screens/jobs/step_screens.dart';
+import 'package:xeca_driver/services/count_store.dart';
+import 'package:xeca_driver/widgets/flow_kit.dart';
+import 'package:xeca_driver/models/models.dart';
+import 'package:xeca_driver/providers/providers.dart';
+import 'package:xeca_driver/providers/session_provider.dart';
+import 'package:xeca_driver/screens/jobs/action_form_screen.dart';
+import 'package:xeca_driver/services/api_client.dart';
+import 'package:xeca_driver/services/location_service.dart';
+import 'package:xeca_driver/services/offline_store.dart';
+import 'package:xeca_driver/services/photo_service.dart';
+import 'package:xeca_driver/services/push_service.dart';
+import 'package:xeca_driver/services/sync_queue.dart';
+import 'package:xeca_driver/services/xeca_api.dart';
+import 'package:xeca_driver/widgets/push_listener.dart';
+import 'package:xeca_driver/widgets/top_notice.dart';
+
+const account = 'taixe.thu';
+const tokhai = {'kind': 'tokhai', 'no': 'TK-KV1-THU', 'status': 'issued', 'step': 7};
+
+Map<String, dynamic> detailJson({
+  String status = 'awaiting_handover',
+  List<String> actions = const ['receive_handover'],
+  List<Map> documents = const [tokhai],
+}) =>
+    {
+      'request': {'id': 'r1', 'code': 'KV1-THU-1', 'leg': 1, 'status': status, 'version': 4, 'meta': {}},
+      'hub': {'code': 'SN', 'name': 'Sao Nghệ', 'partner': 'Sao Nghệ'},
+      'lines': [
+        {'id': 'l1', 'product_code': 'NRC36', 'product_name': 'Nước rửa chén 3,6kg', 'unit': 'can', 'qty': 200, 'lot': '0516B'},
+        {'id': 'l2', 'product_code': 'ST900', 'product_name': 'Sữa tắm 900ml', 'unit': 'chai', 'qty': 60, 'lot': '0707B'},
+      ],
+      'checkpoints': [
+        {'step': 7, 'action': 'lilog_shipped', 'actor': 'svc-xeca'},
+        if (status != 'hn_accepted')
+          {'step': 7, 'action': 'pick_up', 'actor': 'taixe.xeca', 'lines': [
+            {'request_line': 'l1', 'qty': 200}, {'request_line': 'l2', 'qty': 60},
+          ]},
+      ],
+      'documents': documents,
+      'driver_actions': actions,
+    };
+
+RequestDetail detail({String status = 'awaiting_handover', List<String> actions = const ['receive_handover'],
+        List<Map> documents = const [tokhai]}) =>
+    RequestDetail.fromJson(detailJson(status: status, actions: actions, documents: documents));
+
+RequestDetail b7() => detail(status: 'hn_accepted', actions: const ['pick_up', 'report_pickup_diff']);
+
+http.Response ok(Object data) => http.Response(jsonEncode({'data': data, 'error': null, 'meta': {}}), 200,
+    headers: {'content-type': 'application/json; charset=utf-8'});
+
+/// Máy chủ giả: đăng nhập, hồ sơ, thao tác (trả lời tuỳ ca), tải ảnh (mặc định mất mạng).
+class FakeServer {
+  http.Response Function(List<dynamic> args)? onAct;
+  final acts = <List<dynamic>>[];
+
+  Future<http.Response> handle(http.BaseRequest req) async {
+    final path = req.url.path;
+    final exp = DateTime.now().add(const Duration(minutes: 15)).millisecondsSinceEpoch ~/ 1000;
+    if (path.endsWith('/login')) return ok({'token': 't-$account', 'refreshToken': '$account.r1', 'exp': exp});
+    if (path.endsWith('/kv.request/me')) {
+      return ok({'username': account, 'name': 'Tài xế thử', 'is_driver': true, 'driver_types': ['xeca', '3pl']});
+    }
+    if (path.endsWith('/kv.request/act')) {
+      final args = jsonDecode((req as http.Request).body) as List;
+      acts.add(args);
+      return onAct?.call(args) ?? ok({'status': 'ok'});
+    }
+    if (path.endsWith('/upload')) throw const SocketException('mất mạng');
+    return http.Response('not found', 404);
+  }
+}
+
+/// Lớp gọi API có phần tải ảnh điều khiển được: [hold] chưa xong thì ảnh còn "đang tải".
+class FakeApi extends XecaApi {
+  FakeApi({this.hold});
+  final Completer<void>? hold;
+  int uploads = 0;
+  @override
+  Future<List<String>> upload(List<File> files, {String? as}) async {
+    uploads++;
+    if (hold != null) await hold!.future;
+    return ['/attachments/anh-$uploads.jpg'];
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late FakeServer server;
+  late ProviderContainer container;
+  late Directory tmp;
+  late FakeApi api;
+  ({double lat, double lng})? position;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    AppConfig.init(env: Environment.dev);
+    SyncQueue.instance.resetForTest();
+    server = FakeServer();
+    ApiClient.client = MockClient(server.handle);
+    // Không đụng tệp / định vị thật: kiểm thử chạy trọn trong đồng hồ giả.
+    tmp = Directory.systemTemp.createTempSync('xeca-form-ux');
+    final shot = File('${tmp.path}/chup.jpg')..writeAsBytesSync(const [0xFF, 0xD8, 0xFF, 0xD9]);
+    PhotoService.captureOverride = () async => shot;
+    SyncQueue.keepPhotoOverride = (f) async => f.path;
+    LocationService.currentOverride = () async => position;
+    position = null;
+    api = FakeApi();
+    container = ProviderContainer(overrides: [xecaApiProvider.overrideWith((ref) => api)]);
+  });
+
+  tearDown(() {
+    TopNotice.hide();
+    FormFocus.requestId.value = null;
+    PhotoService.captureOverride = null;
+    SyncQueue.keepPhotoOverride = null;
+    LocationService.currentOverride = null;
+    SyncQueue.instance.resetForTest();
+    container.dispose();
+    if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+  });
+
+  /// Mở màn nhập từ một màn cha (để màn nhập đóng lại được) trên màn hình nhỏ như điện thoại thấp.
+  Future<void> openForm(WidgetTester tester, String action, RequestDetail d) async {
+    tester.view.physicalSize = const Size(400, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await container.read(sessionProvider.notifier).login(account, 'pw');
+    await OfflineStore.saveDetail(account, 'r1', detailJson(status: d.job.status, actions: d.driverActions));
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () => Navigator.of(context)
+                    .push(MaterialPageRoute<bool>(builder: (_) => ActionFormScreen(spec: actionSpecs[action]!, detail: d))),
+                child: const Text('mở màn nhập'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('mở màn nhập'));
+    await tester.pumpAndSettle();
+  }
+
+  /// Cuộn tới nút, bấm, rồi cho giao diện chạy một lúc (không chờ "yên hẳn": vòng xoay đang tải ảnh quay mãi).
+  Future<void> tapReal(WidgetTester tester, Finder f) async {
+    await tester.ensureVisible(f);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(f);
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  /// Dừng đồng hồ của dòng báo và hàng chờ trước khi ca kiểm thử kết thúc.
+  void stopTimers() {
+    TopNotice.hide();
+    SyncQueue.instance.resetForTest();
+  }
+
+  Finder submit() => find.byKey(const Key('btn-submit'));
+  Finder summary() => find.byKey(const Key('form-error-summary'));
+
+  /// Mở một màn bất kỳ từ màn cha (để màn đó đóng / thay được) trên màn hình nhỏ như điện thoại thấp.
+  Future<void> openScreen(WidgetTester tester, Widget Function() screen, {Size size = const Size(400, 720)}) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await container.read(sessionProvider.notifier).login(account, 'pw');
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => screen())),
+                child: const Text('mở màn'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('mở màn'));
+    await tester.pumpAndSettle();
+  }
+
+  Finder statusText(String t) => find.byWidgetPredicate((w) => w is Text && w.key == const Key('form-status') && w.data == t);
+
+  group('Đợt B 2b — đếm từng mặt hàng (lõi)', () {
+    final d3 = RequestDetail.fromJson({
+      ...detailJson(status: 'hn_accepted', actions: const ['pick_up', 'report_pickup_diff']),
+      'lines': [
+        {'id': 'a1', 'product_code': 'NRC36', 'product_name': 'Nước rửa chén 3,6kg', 'unit': 'can', 'qty': 19, 'lot': 'L1', 'weight': 70},
+        {'id': 'a2', 'product_code': 'NRC36', 'product_name': 'Nước rửa chén 3,6kg', 'unit': 'can', 'qty': 108, 'lot': 'L2', 'weight': 390},
+        {'id': 'a3', 'product_code': 'NRC36', 'product_name': 'Nước rửa chén 3,6kg', 'unit': 'can', 'qty': 73, 'lot': 'L3', 'weight': 260},
+        {'id': 'b1', 'product_code': 'NRC75', 'product_name': 'Nước rửa chén 750g', 'unit': 'chai', 'qty': 180, 'weight': 135},
+      ],
+    });
+    final ref = referenceQty(actionSpecs['pick_up']!, d3);
+
+    test('gộp các lô cùng mã hàng thành một mặt hàng; chưa bấm thì chưa đếm (không chọn sẵn)', () {
+      final ps = productCounts(d3.lines, ref, const CountDraft());
+      expect(ps.map((p) => p.product.name), ['Nước rửa chén 3,6kg', 'Nước rửa chén 750g']);
+      expect(ps.first.expected, 200);
+      expect(ps.every((p) => p.status == CountStatus.todo), isTrue);
+    });
+
+    test('mặt hàng 3 lô: "Đủ" là đủ cả 3 lô; thiếu ở một lô thì chỉ dòng lô đó mang lý do', () {
+      final p = productsOf(d3.lines).first;
+      var draft = markAll(const CountDraft(), p, ref);
+      expect(productCounts(d3.lines, ref, draft).first.status, CountStatus.ok);
+      draft = markShort(draft, p, ref, {'a2': 106}, const ShortInfo(chip: 'Hàng vỡ, móp', photos: [Photo('/u/1.jpg', 'damage')]));
+      draft = markAll(draft, productsOf(d3.lines)[1], ref);
+      final pc = productCounts(d3.lines, ref, draft);
+      expect(pc.first.status, CountStatus.short);
+      expect(pc.first.counted, 198);
+      expect(shortSummary(pc), 'Nhận thiếu 2 can ở 1 mặt hàng');
+      expect(countLines(d3.lines, ref, draft), [
+        {'request_line': 'a1', 'qty': 19},
+        {'request_line': 'a2', 'qty': 106, 'reason': 'Hàng vỡ, móp'},
+        {'request_line': 'a3', 'qty': 73},
+        {'request_line': 'b1', 'qty': 180},
+      ], reason: 'gửi một lần, đủ mọi dòng và mọi lô');
+      expect(productCounts(d3.lines, ref, unmark(draft, p)).first.status, CountStatus.todo, reason: '"Đếm lại"');
+    });
+
+    test('kho sửa phiếu: số mới bằng số đã đếm thì giữ; khác thì về "chưa đếm" và nói rõ số mới; lô mới là chưa đếm', () {
+      final p = productsOf(d3.lines).first;
+      var draft = markShort(const CountDraft(), p, ref, {'a2': 106}, const ShortInfo(chip: 'Giao thiếu'));
+      draft = markAll(draft, productsOf(d3.lines)[1], ref);
+      // Kho sửa lô 2 còn 106 (đúng số đã đếm) → cả mặt hàng thành đủ.
+      final fixed = {...ref, 'a2': 106};
+      var r = reconcile(draft, fixed);
+      expect(productCounts(d3.lines, fixed, r.draft).first.status, CountStatus.ok);
+      expect(r.changed, isEmpty);
+      // Kho sửa lô 2 còn 107 (khác số đã đếm) → về "chưa đếm", câu nói rõ số mới.
+      final other = {...ref, 'a2': 107};
+      r = reconcile(draft, other, unitOf: (_) => 'can');
+      final pc = productCounts(d3.lines, other, r.draft, changed: r.changed);
+      expect(pc.first.status, CountStatus.todo);
+      expect(pc.first.changedNote, 'Kho đã sửa phiếu còn 107 can (bạn đếm được 106 can) — đếm lại');
+      expect(pc[1].status, CountStatus.ok, reason: 'mặt hàng không đổi giữ "Đã đếm"');
+      // Lô mới xuất hiện.
+      r = reconcile(draft, {...ref, 'a4': 5});
+      expect(r.draft.lines.containsKey('a4'), isFalse);
+    });
+
+    test('lưu trên máy theo tài khoản, đơn, bước — hai tài khoản trên một máy không lẫn nhau; ảnh chỗ thiếu giữ được', () async {
+      final p = productsOf(d3.lines).first;
+      final draft = markShort(const CountDraft(), p, ref, {'a2': 106},
+          const ShortInfo(chip: 'Hàng vỡ, móp', note: 'móp 2 can', photos: [Photo('', 'damage', localPath: '/may/anh.jpg')]));
+      await CountStore.save('taixe.a', 'r1', 7, draft);
+      expect(await CountStore.load('taixe.b', 'r1', 7), isNull);
+      expect(await CountStore.load('taixe.a', 'r1', 9), isNull);
+      final back = (await CountStore.load('taixe.a', 'r1', 7))!;
+      expect(back.lines['a2']!.counted, 106);
+      expect(back.shorts[productKey(p)]!.note, 'móp 2 can');
+      expect(back.shorts[productKey(p)]!.photos.single.localPath, '/may/anh.jpg');
+      // Đơn đã qua bước đếm → xoá bản đếm.
+      await CountStore.prune('taixe.a', {'r1': 'picked_up'});
+      expect(await CountStore.load('taixe.a', 'r1', 7), isNull);
+    });
+  });
+
+  group('Đợt B 2b — màn nhận hàng ở kho / tại bến', () {
+    testWidgets('chưa đếm hết thì chưa có nút xác nhận, chỉ "Còn N mặt hàng chưa đếm"; đếm xong mới hiện phần ảnh', (tester) async {
+      await openScreen(tester, () => CountScreen(step: 7, detail: b7()));
+      expect(find.byKey(const Key('count-progress')), findsOneWidget);
+      expect(find.text('Đã đếm 0 trên 2 mặt hàng'), findsOneWidget);
+      expect(submit(), findsNothing);
+      expect(find.byKey(const Key('photo-goods')), findsNothing);
+      expect(statusText('Còn 2 mặt hàng chưa đếm'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('count-ok-NRC36')));
+      await tester.pumpAndSettle();
+      expect(find.text('Đã đếm 1 trên 2 mặt hàng'), findsOneWidget);
+      expect(find.byKey(const Key('counted-NRC36')), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('count-ok-ST900')));
+      await tester.tap(find.byKey(const Key('count-ok-ST900')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('photo-goods')), findsOneWidget);
+      expect(find.text('Đã có tờ khai điện tử'), findsOneWidget);
+      expect(find.descendant(of: submit(), matching: find.text('Xác nhận đã nhận đủ hàng')), findsOneWidget);
+      expect(statusText('Còn 1 việc: chụp ảnh hàng'), findsOneWidget, reason: 'câu trung tính trước khi bấm');
+      stopTimers();
+    });
+
+    testWidgets('bấm khi còn thiếu ảnh: cuộn tới ô ảnh, viền đỏ, câu hành động, dòng "Còn thiếu…" trên nút; chụp xong gửi pick_up', (tester) async {
+      await openScreen(tester, () => CountScreen(step: 7, detail: b7()), size: const Size(400, 560));
+      await tester.tap(find.byKey(const Key('count-ok-NRC36')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('count-ok-ST900')));
+      await tester.tap(find.byKey(const Key('count-ok-ST900')));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(ListView), const Offset(0, 600));
+      await tester.pumpAndSettle();
+
+      await tester.tap(submit());
+      await tester.pumpAndSettle();
+      expect(server.acts, isEmpty);
+      expect(find.descendant(of: summary(), matching: find.text('Còn thiếu 1 việc: chụp ảnh hàng.')), findsOneWidget);
+      expect(find.text('Chưa có ảnh hàng. Bấm nút trên để chụp.').hitTestable(), findsOneWidget, reason: 'đã cuộn tới chỗ thiếu');
+
+      await tapReal(tester, find.byKey(const Key('photo-goods')));
+      await tester.pumpAndSettle();
+      expect(summary(), findsNothing, reason: 'sửa xong thì dòng đỏ mất');
+      await tapReal(tester, submit());
+      await tester.pumpAndSettle();
+      expect(server.acts, hasLength(1));
+      expect(server.acts.single[1], 'pick_up');
+      expect((server.acts.single[2] as Map)['lines'], [{'request_line': 'l1', 'qty': 200}, {'request_line': 'l2', 'qty': 60}]);
+      expect(((server.acts.single[2] as Map)['photos'] as List).single['kind'], 'goods');
+      expect(find.byKey(const Key('done-title')), findsOneWidget, reason: 'màn "Xong"');
+      expect(await CountStore.load(account, 'r1', 7), isNull, reason: 'xoá bản đếm khi thao tác thành công');
+      stopTimers();
+    });
+
+    testWidgets('đếm dở rồi thoát, vào lại vẫn đếm tiếp từ chỗ cũ', (tester) async {
+      await openScreen(tester, () => CountScreen(step: 7, detail: b7()));
+      await tester.tap(find.byKey(const Key('count-ok-NRC36')));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('mở màn'));
+      await tester.pumpAndSettle();
+      expect(find.text('Đã đếm 1 trên 2 mặt hàng'), findsOneWidget);
+      expect(find.byKey(const Key('counted-NRC36')), findsOneWidget);
+      stopTimers();
+    });
+
+    testWidgets('thiếu: màn "Ghi hàng thiếu" bắt số, lý do bằng nút và ảnh; lưu xong gửi báo thiếu một lần cho cả đơn', (tester) async {
+      await openScreen(tester, () => CountScreen(step: 7, detail: b7()), size: const Size(400, 800));
+      await tester.tap(find.byKey(const Key('count-short-NRC36')));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Ghi hàng thiếu'), findsOneWidget);
+      expect(find.text('Lô nào thiếu?'), findsNothing, reason: 'chỉ một lô thì bỏ câu này');
+      expect(find.byKey(const Key('reason-Giao thiếu')), findsOneWidget);
+      expect(tester.widget<ChoicePill>(find.byKey(const Key('reason-Giao thiếu'))).selected, isFalse, reason: 'không chọn sẵn lý do');
+
+      await tester.tap(submit());
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: summary(), matching: find.text('Còn thiếu 3 việc: sửa số đếm được; chọn lý do; chụp ảnh chỗ thiếu.')),
+          findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('qty-minus-l1')));
+      await tester.tap(find.byKey(const Key('qty-minus-l1')));
+      await tester.pumpAndSettle();
+      expect(find.text('Thiếu 2 can · cả mặt hàng còn 198 can'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('reason-Hàng vỡ, móp')));
+      await tapReal(tester, find.byKey(const Key('photo-damage')));
+      await tester.pumpAndSettle();
+      await tester.tap(submit());
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('counted-NRC36')), findsOneWidget);
+      expect(find.text('198 trên 200 can'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('count-ok-ST900')));
+      await tester.tap(find.byKey(const Key('count-ok-ST900')));
+      await tester.pumpAndSettle();
+      expect(find.text('Chưa nhận hàng được ngay'), findsOneWidget);
+      expect(find.byKey(const Key('photo-goods')), findsNothing);
+      expect(find.descendant(of: submit(), matching: find.text('Gửi báo thiếu hàng cho kho')), findsOneWidget);
+      expect(statusText('Nhận thiếu 2 can ở 1 mặt hàng'), findsOneWidget);
+
+      await tapReal(tester, submit());
+      await tester.pumpAndSettle();
+      expect(server.acts.single[1], 'report_pickup_diff', reason: 'không gửi pick_up khi có thiếu');
+      expect((server.acts.single[2] as Map)['lines'], [
+        {'request_line': 'l1', 'qty': 198, 'reason': 'Hàng vỡ, móp'},
+        {'request_line': 'l2', 'qty': 60},
+      ]);
+      expect(await CountStore.load(account, 'r1', 7), isNotNull, reason: 'giữ phần đã đếm tới khi kho sửa phiếu');
+      stopTimers();
+    });
+
+    testWidgets('tại bến: có thiếu vẫn nhận hàng; bắt ảnh hàng và mã 6 số; gửi receive_handover kèm lý do', (tester) async {
+      await openScreen(tester, () => CountScreen(step: 9, detail: detail(actions: const ['receive_handover', 'refuse_handover'])),
+          size: const Size(400, 900));
+      expect(find.byKey(const Key('bottom-link')), findsOneWidget, reason: '"Hàng hỏng nặng, không nhận" khi máy chủ trả nút');
+      await tester.tap(find.byKey(const Key('count-ok-NRC36')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('count-ok-ST900')));
+      await tester.pumpAndSettle();
+      expect(find.byType(CodeInput), findsOneWidget);
+      await tester.ensureVisible(submit());
+      await tester.tap(submit());
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: summary(), matching: find.text('Còn thiếu 2 việc: chụp ảnh hàng; gõ đủ mã 6 số.')), findsOneWidget);
+      expect(server.acts, isEmpty);
+      stopTimers();
+    });
+  });
+
+  group('Đợt B — gộp hai thao tác (nhận phiếu + nhận hàng xuất kho; về kho)', () {
+    RequestDetail shipOut({String px = 'printed'}) => RequestDetail.fromJson({
+          'request': {'id': 'r2', 'code': 'KV2-THU-2', 'leg': 2, 'status': 'assigned', 'version': 3, 'meta': {}},
+          'hub': {'code': 'SN', 'name': 'Sao Nghệ', 'partner': 'Sao Nghệ'},
+          'lines': [{'id': 'p1', 'product_code': 'NRC36', 'product_name': 'Nước rửa chén 3,6kg', 'unit': 'can', 'qty': 40, 'lot': '0516B'}],
+          'documents': [{'kind': 'px', 'no': 'PX-77', 'status': px, 'step': 17}],
+          'driver_actions': px == 'printed' ? ['receive_px'] : ['ship'],
+        });
+
+    testWidgets('gửi receive_px rồi ship; ship bị từ chối thì hiện "Vì sao / Bạn làm gì", lần sau chỉ còn so hàng', (tester) async {
+      server.onAct = (args) => args[1] == 'ship'
+          ? http.Response(jsonEncode({'data': null, 'error': {'code': 'EXECUTE_ERROR', 'message': 'VALIDATION',
+              'details': ['Chặng 2 phải xuất đúng số lượng lệnh — lệch thì gửi "Đề xuất đổi lô / báo thiếu" trước']}, 'meta': {}}),
+              200, headers: {'content-type': 'application/json; charset=utf-8'})
+          : ok({'status': 'ok'});
+      await openScreen(tester, () => ShipOutScreen(detail: shipOut()), size: const Size(400, 900));
+      expect(find.byKey(const Key('btn-slip')), findsOneWidget);
+      expect(tester.widget<ChoiceTile>(find.byKey(const Key('btn-slip'))).selected, isFalse, reason: 'không đánh dấu sẵn');
+      await tester.tap(submit());
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: summary(), matching: find.text('Còn thiếu 2 việc: nhận đủ 3 liên phiếu; so hàng với phiếu.')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('btn-slip')));
+      await tester.tap(find.byKey(const Key('btn-match')));
+      await tester.pumpAndSettle();
+      await tapReal(tester, submit());
+      await tester.pumpAndSettle();
+      expect(server.acts.map((a) => a[1]), ['receive_px', 'ship'], reason: 'thao tác sau chỉ gửi khi thao tác trước được ghi nhận');
+      expect(find.byKey(const Key('blocked-card')), findsOneWidget);
+      expect(find.textContaining('hàng trên xe không khớp phiếu xuất kho', findRichText: true), findsOneWidget);
+      await tester.tap(find.byKey(const Key('btn-understood')));
+      await tester.pumpAndSettle();
+      stopTimers();
+
+      // Mở lại sau khi phiếu đã nhận: chỉ còn so hàng, chỉ gửi ship.
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      server.acts.clear();
+      server.onAct = null;
+      await openScreen(tester, () => ShipOutScreen(detail: shipOut(px: 'received_by_driver')), size: const Size(400, 900));
+      expect(tester.widget<ChoiceTile>(find.byKey(const Key('btn-slip'))).selected, isTrue);
+      await tester.tap(find.byKey(const Key('btn-match')));
+      await tester.pumpAndSettle();
+      await tapReal(tester, submit());
+      await tester.pumpAndSettle();
+      expect(server.acts.map((a) => a[1]), ['ship']);
+      stopTimers();
+    });
+
+    test('hàng đợi: thao tác trước bị từ chối thì thao tác sau không gửi, báo rõ lý do', () async {
+      await container.read(sessionProvider.notifier).login(account, 'pw');
+      server.onAct = (args) => http.Response(jsonEncode({'data': null, 'error': {'code': 'INVALID_TRANSITION', 'message': 'x'}, 'meta': {}}),
+          200, headers: {'content-type': 'application/json; charset=utf-8'});
+      QueueItem item(String id, String action, {String? dep, int sec = 0}) => QueueItem(
+          id: id, account: account, requestId: 'r1', requestCode: 'KV1-THU-1', action: action, title: action, input: {},
+          pendingPhotos: [], ctx: {'op_id': id}, createdAt: DateTime(2026, 12, 24, 8, 0, sec), dependsOn: dep);
+      await SyncQueue.instance.enqueue(item('op1', 'start_transit'));
+      await SyncQueue.instance.enqueue(item('op2', 'request_stock_in', dep: 'op1', sec: 1));
+      await SyncQueue.instance.kick();
+      await SyncQueue.instance.kick();
+      expect(server.acts.map((a) => a[1]), ['start_transit'], reason: 'không gửi thao tác sau');
+      final rejected = SyncQueue.instance.rejectedFor(account);
+      expect(rejected.map((i) => i.action), containsAll(['start_transit', 'request_stock_in']));
+      expect(rejected.firstWhere((i) => i.action == 'request_stock_in').error,
+          'Chưa gửi vì bước "start_transit" chưa được ghi nhận — mở đơn để làm lại');
+      stopTimers();
+    });
+  });
+
+  group('Đợt B — bảng ánh xạ lỗi máy chủ ("Vì sao / Bạn làm gì")', () {
+    test('mọi mã lỗi máy chủ có câu tiếng Việt (trừ VALIDATION / CONFLICT: theo từng câu)', () {
+      for (final c in ['NOT_FOUND', 'INVALID_TRANSITION', 'FORBIDDEN_ROLE', 'VERSION_CONFLICT', 'LOCKED', 'OP_ID_REUSED',
+        'WAITING_COUNTERPART', 'WAITING_SOURCE', 'UPGRADE_REQUIRED']) {
+        final b = blockedOfCode(c);
+        expect(b, isNotNull, reason: c);
+        expect(b!.why.isNotEmpty && b.todo.isNotEmpty, isTrue);
+      }
+      expect(blockedOfCode('VERSION_CONFLICT')!.then, BlockedThen.reload);
+      expect(blockedOfCode('NOT_FOUND')!.then, BlockedThen.toList);
+    });
+
+    test('mọi câu máy chủ trong bảng đều được viết lại (không để nguyên câu kỹ thuật)', () {
+      for (final m in knownServerSentences) {
+        final b = blockedOfMessage(m);
+        final i = serverIssueFor(m, b7());
+        expect(b != null || i.message != m, isTrue, reason: m);
+        for (final bad in ['Lilog', 'VNPOST', 'BTCOM', 'toạ độ']) {
+          if (b != null) expect('${b.why} ${b.todo}'.contains(bad), isFalse, reason: '$m → $bad');
+          if (b == null) expect(i.message.contains(bad), isFalse, reason: '$m → $bad');
+        }
+      }
+    });
+
+    test('từ chối vì vị trí ở bước 8, 11: hiện tại ô lý do (không tự tính khoảng cách)', () {
+      final i = serverIssue('Vị trí cách điểm bàn giao tại bến 1834 m (> 500 m): phải ghi lý do');
+      expect(i.field, F.reason);
+      expect(i.message, 'Máy chủ thấy bạn còn cách điểm bàn giao tại bến 1,8 km — nếu đã tới nơi, chọn lý do rồi bấm lại');
+      expect(serverIssue('Cần toạ độ hiện tại tại kho trung chuyển, hoặc ghi lý do').field, F.reason);
+      expect(checkForm(actionSpecs['request_handover']!, detail(status: 'picked_up', actions: const ['request_handover']),
+          initialState(actionSpecs['request_handover']!, detail(status: 'picked_up', actions: const ['request_handover']))), isEmpty,
+          reason: 'ứng dụng không tự chặn theo vị trí');
+    });
+  });
+
+  group('Đợt B — danh sách việc', () {
+    Job job(String status, List<String> actions, {List<String> roles = const ['drv_hn'], int leg = 1}) => Job.fromJson({
+          'id': status, 'code': 'KV1-261215-00038', 'leg': leg, 'status': status, 'pickup': {'name': 'Kho tổng BTCOM'},
+          'drop_point': {'name': 'Kho Sao Nghệ'}, 'hub': {'partner': 'Sao Nghệ'}, 'actions': actions, 'my_roles': roles,
+        });
+
+    test('nhóm: việc mới, cần làm ngay, đang chờ, đã xong; báo thiếu đang chờ kho thì không hiện "Nhận hàng ở kho"', () {
+      expect(groupOf(job('hn_assigned', ['accept_hn', 'decline_hn'])), JobGroup.newJob);
+      expect(groupOf(job('hn_accepted', ['pick_up', 'report_pickup_diff'])), JobGroup.doNow);
+      expect(groupOf(job('hn_accepted', [])), JobGroup.waiting);
+      expect(groupOf(job('handed_over', [])), JobGroup.done, reason: 'tài xế XECA giao ở bến xong là xong phần mình');
+      final pending = Job.fromJson({
+        'id': 'x', 'code': 'KV1-1', 'leg': 1, 'status': 'hn_accepted', 'pickup': {'name': 'Kho'}, 'drop_point': {'name': 'SN'},
+        'actions': ['pick_up', 'report_pickup_diff'], 'my_roles': ['drv_hn'], 'shipped_report_no': 1,
+        'meta': {'shortage': {'report_no': 1}},
+      });
+      expect(pending.shortagePending, isTrue);
+      expect(primaryAction(pending), isNull);
+      expect(waitingChip(pending), 'Chờ kho sửa phiếu');
+      expect(cardButton('request_handover'), 'Tôi đã tới bến');
+    });
+
+    test('tìm theo 5 số cuối mã đơn hoặc tên hàng không dấu', () {
+      final j = job('hn_accepted', ['pick_up']);
+      const g = GoodsSummary(main: 'Nước rửa chén Polar Bear 3,6kg', count: 3, names: ['Nước rửa chén Polar Bear 3,6kg', 'Dầu gội An Mộc']);
+      expect(matchesSearch(j, g, '00038'), isTrue);
+      expect(matchesSearch(j, g, '38'), isTrue);
+      expect(matchesSearch(j, g, '00039'), isFalse);
+      expect(matchesSearch(j, g, 'nuoc rua'), isTrue);
+      expect(matchesSearch(j, g, 'dau goi'), isTrue);
+      expect(foldVi('ĐẶNG Ưu Ổi ỹ'), 'dang uu oi y');
+      expect(splitCode('KV1-261215-00038'), (head: 'KV1-261215-', tail: '00038'));
+    });
+
+    test('thẻ đơn: tên hàng chính là mặt hàng nặng nhất; máy chủ cũ không có tên hàng thì lấy từ chi tiết đã lưu', () {
+      final j = job('hn_accepted', ['pick_up']);
+      final g = summaryOf(j, cached: b7());
+      expect(g.main, 'Nước rửa chén 3,6kg');
+      expect(g.count, 2);
+      expect(summaryOf(j).main, isNull, reason: 'không có gì thì hiện điểm đến như trước');
+      expect(cardTitle(j, summaryOf(j)).head, 'Kho Sao Nghệ');
+    });
+  });
+
+  group('Mục 3 — câu báo lỗi "thiếu gì — làm gì"', () {
+    test('dòng hàng gọi bằng tên hàng, ghi rõ số nhận và số kho xuất', () {
+      final spec = actionSpecs['report_pickup_diff']!;
+      final d = b7();
+      final s = initialState(spec, d)..lines['l1']!.qty = 198;
+      expect(validateForm(spec, d, s), contains('Dòng Nước rửa chén 3,6kg: nhận 198, kho xuất 200 — chọn lý do thiếu'));
+      s.lines['l1']!.qty = 201;
+      expect(validateForm(spec, d, s),
+          contains('Dòng Nước rửa chén 3,6kg: nhận 201, nhiều hơn số kho xuất 200 — sửa lại, không quá 200'));
+    });
+
+    test('không câu nào dùng mã hàng làm chủ ngữ hay từ kỹ thuật', () {
+      final d = RequestDetail.fromJson(detailJson(documents: const []));
+      for (final spec in actionSpecs.values) {
+        final s = initialState(spec, d)..photos.addAll([for (var i = 0; i < 11; i++) const Photo('/x', 'tokhai')]);
+        for (final e in s.lines.values) {
+          e.qty = e.qty - 1;
+        }
+        s.handoverCode = '12';
+        s.busTrip = 'x' * 51;
+        for (final m in validateForm(spec, d, s)) {
+          expect(m, contains(' — '), reason: '${spec.name}: "$m" phải theo mẫu thiếu gì — làm gì');
+          for (final bad in ['NRC36', 'ST900', 'GPS', 'Lilog', 'VNPOST', 'BTCOM', 'tham chiếu', 'đồng bộ', 'hợp lệ', 'ký tự']) {
+            expect(m.contains(bad), isFalse, reason: '${spec.name}: "$m" còn từ "$bad"');
+          }
+        }
+      }
+    });
+  });
+
+  group('Mục 9 — dải nhắc việc', () {
+    test('đang ở màn nhập: nhắc của đơn khác được giữ lại, của đúng đơn thì vẫn hiện', () {
+      const other = PushTarget(requestId: 'r2', title: 'XECA', body: 'Cần làm: Chốt lịch');
+      const same = PushTarget(requestId: 'r1', title: 'XECA');
+      expect(holdsForForm(other, 'r1'), isTrue);
+      expect(holdsForForm(same, 'r1'), isFalse);
+      expect(holdsForForm(other, null), isFalse, reason: 'không ở màn nhập thì hiện bình thường');
+    });
+
+    testWidgets('màn nhập mở thì ghi nhận đơn đang nhập, đóng thì bỏ', (tester) async {
+      await openForm(tester, 'refuse_handover', detail(actions: const ['receive_handover', 'refuse_handover']));
+      expect(FormFocus.requestId.value, 'r1');
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(FormFocus.requestId.value, isNull);
+    });
+
+    testWidgets('dòng báo nằm ở đầu màn hình, không đè nút xác nhận ở đáy', (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        builder: (context, child) => TopNoticeHost(child: child!),
+        home: Scaffold(
+          body: const SizedBox.expand(),
+          bottomNavigationBar: FilledButton(key: const Key('nut-day'), onPressed: () {}, child: const Text('Xác nhận')),
+        ),
+      ));
+      TopNotice.show('XECA · KV1-THU-1 — Cần làm: Nhận hàng tại bến', actionLabel: 'Xem', onAction: () {});
+      await tester.pump();
+      final notice = tester.getRect(find.byKey(const Key('top-notice')));
+      final button = tester.getRect(find.byKey(const Key('nut-day')));
+      expect(notice.bottom, lessThan(button.top));
+      expect(find.byKey(const Key('nut-day')).hitTestable(), findsOneWidget);
+      TopNotice.hide();
+      await tester.pump();
+      expect(find.byKey(const Key('top-notice')), findsNothing);
+    });
+  });
+
+  group('Mục 10, 11 — màn chi tiết và nhật ký', () {
+    test('chưa tới lượt: ghi rõ đang chờ ai làm gì', () {
+      expect(waitingText(detail(status: 'awaiting_handover', actions: const [])), 'Đang chờ tài xế Sao Nghệ nhận hàng tại bến.');
+      expect(waitingText(detail(status: 'scheduled', actions: const [])), 'Đang chờ vận hành XECA phân công tài xế XECA.');
+      expect(waitingText(detail(status: 'hn_accepted', actions: const [], documents: const [])),
+          'Đang chờ kho tổng xuất kho, sau đó tài xế XECA nhận hàng.');
+      expect(waitingText(detail(status: 'awaiting_stock_in', actions: const [])), 'Đang chờ vận hành kho Sao Nghệ nhập kho.');
+      for (final st in ['waiting_confirm', 'confirmed', 'rejected', 'scheduled', 'hn_assigned', 'hn_accepted', 'picked_up',
+        'awaiting_handover', 'handover_refused', 'handed_over', 'in_transit', 'awaiting_stock_in', 'closed', 'assigned', 'shipped',
+        'delivered', 'returned', 'completed', 'archived', 'cancelled']) {
+        expect(waitingText(detail(status: st, actions: const [])), isNot(contains('Chưa có việc cần làm')), reason: st);
+      }
+    });
+
+    test('"Xác nhận biên bản chênh lệch" chỉ hiện khi có biên bản đang chờ', () {
+      final none = detail(status: 'handed_over', actions: const ['confirm_diff_report']);
+      expect(visibleActions(none), isEmpty);
+      final pending = detail(status: 'handed_over', actions: const ['confirm_diff_report'],
+          documents: const [tokhai, {'kind': 'bbcl', 'no': 'BBCL-1', 'status': 'pending', 'step': 9}]);
+      expect(visibleActions(pending).map((s) => s.name), ['confirm_diff_report']);
+      final confirmed = detail(status: 'closed', actions: const ['confirm_diff_report'],
+          documents: const [tokhai, {'kind': 'bbcl', 'no': 'BBCL-1', 'status': 'confirmed', 'step': 9}]);
+      expect(visibleActions(confirmed), isEmpty);
+    });
+
+    test('nhật ký: mọi thao tác có nhãn tiếng Việt, không hiện tên kỹ thuật', () {
+      const serverActions = ['ingest', 'dispatch', 'source_update', 'source_cancel', 'lilog_shipped', 'lilog_adjusted',
+        'lilog_lot_updated', 'lilog_shortage_declined', 'pickup_shortage', 'pickup_empty', 'system_notify', 'confirm', 'reject',
+        'reassign_sn', 'set_receiver', 'schedule', 'assign_hn', 'accept_hn', 'decline_hn', 'pick_up', 'report_pickup_diff',
+        'request_handover', 'receive_handover', 'confirm_diff_report', 'refuse_handover', 'start_transit', 'request_stock_in',
+        'stock_in', 'report_weight_diff', 'propose_lot_change', 'assign_trip', 'unassign_trip', 'print_px', 'receive_px',
+        'set_packs', 'ship', 'deliver', 'delivery_failed', 'return_to_warehouse', 'complete', 'archive', 'receive_copy3', 'add_note'];
+      for (final a in serverActions) {
+        expect(logLabel(a), isNot('Cập nhật đơn'), reason: '$a chưa có nhãn riêng');
+        expect(logLabel(a).contains('_'), isFalse);
+      }
+      expect(logLabel('lilog_shipped'), 'Kho tổng đã xuất kho — có tờ khai');
+      expect(logLabel('assign_hn'), 'Phân công tài xế XECA');
+      expect(logLabel('thao_tac_moi_cua_may_chu'), 'Cập nhật đơn', reason: 'thao tác lạ cũng không hiện tên kỹ thuật');
+    });
+  });
+}

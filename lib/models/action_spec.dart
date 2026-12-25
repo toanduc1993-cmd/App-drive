@@ -2,6 +2,7 @@ import 'dart:math';
 
 import '../utils/sha256.dart';
 import 'models.dart';
+import 'server_errors.dart';
 
 /// Cách nhập số lượng theo dòng.
 enum LineMode {
@@ -48,8 +49,8 @@ class ActionSpec {
   final bool noSignature;
   /// Chứng từ phải có trước khi làm: 'tokhai' (b7), 'px' (b17), 'bbcl9' (b9 xác nhận biên bản).
   final String? needsDoc;
-  /// Nơi phải ở gần khi gửi (b8: 'station' = điểm bàn giao tại bến; b11: 'warehouse' = kho trung chuyển). Ngoài bán kính thì
-  /// phải ghi lý do — ứng dụng tự tính trước khi gửi (1.1.2+10) nếu máy chủ gửi toạ độ ([RequestDetail.geo]).
+  /// Nơi phải ở gần khi gửi (b8: 'station' = điểm bàn giao tại bến; b11: 'warehouse' = kho trung chuyển). Đợt B không tự tính
+  /// khoảng cách: máy chủ từ chối vì vị trí thì mở phần lý do.
   final String? geoTarget;
   /// Có nút "Đủ hàng, đúng số" ở đầu danh sách dòng (b7, b9, b18).
   final bool quickAll;
@@ -78,8 +79,7 @@ const actionSpecs = <String, ActionSpec>{
   'pick_up': ActionSpec(name: 'pick_up', step: 7, title: 'Nhận hàng tại kho tổng', button: 'Xác nhận đã nhận hàng',
       hint: 'Đếm từng lô cùng thủ kho theo tờ khai trên màn hình rồi chụp hàng đã lên xe. '
           'Đủ hàng: bấm "Đủ hàng, đúng số". Thiếu hàng: sửa số ở dòng bị thiếu rồi bấm "Báo thiếu hàng cho kho".',
-      lineMode: LineMode.editable, allowPhotos: true, requiredPhotoKinds: ['goods'], noDiff: true, needsDoc: 'tokhai',
-      quickAll: true),
+      lineMode: LineMode.editable, allowPhotos: true, requiredPhotoKinds: ['goods'], noDiff: true, needsDoc: 'tokhai'),
   'report_pickup_diff': ActionSpec(name: 'report_pickup_diff', step: 7, title: 'Báo thiếu hàng cho kho',
       button: 'Gửi báo thiếu hàng',
       hint: 'Ghi số thực nhận ở dòng bị thiếu, ghi lý do và chụp ảnh. Thủ kho sẽ sửa lại số xuất kho, sau đó bạn nhận hàng theo số mới.',
@@ -91,7 +91,7 @@ const actionSpecs = <String, ActionSpec>{
       hint: 'Đếm từng lô theo tờ khai trên màn hình (có bản giấy thì ký liên 2). Đủ hàng: bấm "Đủ hàng, đúng số". '
           'Thiếu hoặc lệch: sửa số ở dòng đó, ghi lý do và chụp ảnh — tài xế XECA sẽ xác nhận biên bản.',
       lineMode: LineMode.editable, refStep: 7, photoOnDiff: true, allowPhotos: true, requiredPhotoKinds: ['goods'],
-      handoverCode: true, quickAll: true),
+      handoverCode: true),
   'confirm_diff_report': ActionSpec(name: 'confirm_diff_report', step: 9, title: 'Xác nhận biên bản chênh lệch tại bến',
       button: 'Xác nhận biên bản', confirmOnly: true, needsDoc: 'bbcl9',
       hint: 'Tài xế đối tác ghi nhận số khác số bạn đã nhận tại kho tổng. Kiểm lại cùng tài xế đối tác rồi xác nhận.'),
@@ -150,6 +150,8 @@ class ActionFormState {
   /// [generatedHandoverCode]: chỉ khi máy chủ chưa có mã (môi trường thử chưa cấu hình khoá) — app sinh và gửi lên.
   String? shownHandoverCode;
   String? generatedHandoverCode;
+  /// Đợt B: "Đủ hàng, đúng số" ('ok') hay "Thiếu hàng" ('short') — không chọn sẵn hộ tài xế.
+  String? goodsChoice;
 }
 
 final _rng = Random.secure();
@@ -215,6 +217,7 @@ class FormIssue {
 /// Tên ô / mục trên màn nhập — xếp theo thứ tự từ trên xuống của màn hình.
 abstract final class F {
   static const doc = 'doc';
+  static const choice = 'choice';
   static const pickupTime = 'pickupTime';
   static String line(String id) => 'line:$id';
   static String lineReason(String id) => 'lineReason:$id';
@@ -251,50 +254,6 @@ num? qtyFromText(String text, num ref) {
   return num.tryParse(t);
 }
 
-/// Toạ độ phải ở gần và khoảng cách hiện tại (b8, b11). null = bước này không kiểm, hoặc máy chủ chưa gửi toạ độ.
-class GeoCheck {
-  final String label;
-  final double radiusM;
-  /// null = chưa lấy được vị trí máy.
-  final double? distanceM;
-  const GeoCheck(this.label, this.radiusM, this.distanceM);
-  bool get far => distanceM != null && distanceM! > radiusM;
-  bool get noFix => distanceM == null;
-}
-
-GeoCheck? geoCheck(ActionSpec spec, RequestDetail d, ActionFormState s) {
-  final geo = d.geo;
-  if (spec.geoTarget == null || geo == null) return null;
-  final point = spec.geoTarget == 'station' ? geo.station : geo.warehouse;
-  if (point == null) return null;
-  final label = spec.geoTarget == 'station' ? 'điểm bàn giao tại bến' : 'kho ${d.job.hubName ?? 'trung chuyển'}';
-  final dist = s.lat == null || s.lng == null ? null : distanceMeters(point.lat, point.lng, s.lat!, s.lng!);
-  return GeoCheck(label, geo.radiusM, dist);
-}
-
-/// Khoảng cách haversine (mét) — cùng công thức với máy chủ (modules/xeca-khovan/lib/geo.js).
-double distanceMeters(double lat1, double lng1, double lat2, double lng2) {
-  const r = 6371000.0;
-  double rad(double deg) => deg * pi / 180;
-  final dLat = rad(lat2 - lat1), dLng = rad(lng2 - lng1);
-  final h = pow(sin(dLat / 2), 2) + cos(rad(lat1)) * cos(rad(lat2)) * pow(sin(dLng / 2), 2);
-  return 2 * r * asin(sqrt(h));
-}
-
-/// 480 → "480 m"; 1234 → "1,2 km".
-String formatDistance(num m) => m < 1000 ? '${m.round()} m' : '${(m / 1000).toStringAsFixed(1).replaceAll('.', ',')} km';
-
-/// Câu giải thích hiện cạnh ô lý do khi đang ở xa / chưa có vị trí (b8, b11).
-String? geoExplain(GeoCheck? g) {
-  if (g == null) return null;
-  if (g.far) {
-    return 'Bạn đang cách ${g.label} khoảng ${formatDistance(g.distanceM!)} (chỉ được gửi trong vòng ${formatDistance(g.radiusM)}). '
-        'Muốn gửi từ đây thì ghi lý do bên dưới.';
-  }
-  if (g.noFix) return 'Máy chưa lấy được vị trí nên chưa biết bạn đã tới ${g.label} chưa. Bật Định vị rồi bấm "Lấy lại", hoặc ghi lý do bên dưới.';
-  return null;
-}
-
 /// Kiểm tra phía app (báo sớm — máy chủ vẫn kiểm lại). Lỗi xếp theo thứ tự ô từ trên xuống của màn hình.
 List<FormIssue> checkForm(ActionSpec spec, RequestDetail d, ActionFormState s) {
   final out = <FormIssue>[];
@@ -316,6 +275,12 @@ List<FormIssue> checkForm(ActionSpec spec, RequestDetail d, ActionFormState s) {
     // 20/12/2026 (anh Toàn): bỏ "giờ nhận sau hiện tại ít nhất 4 giờ" — chỉ bắt buộc chọn ngày giờ.
     add(F.pickupTime, 'Chưa chọn ngày giờ nhận hàng — bấm dòng "Chọn ngày giờ nhận tại bến"');
   }
+  if (spec.quickAll && s.goodsChoice == null) {
+    add(F.choice, 'Chưa chọn — bấm "${spec.name == 'deliver' ? 'Nhận đủ' : 'Đủ hàng, đúng số'}" hoặc "${spec.name == 'deliver' ? 'Nhận thiếu' : 'Thiếu hàng'}"');
+  }
+  if (spec.quickAll && s.goodsChoice == 'short' && !spec.noDiff && !hasDiff(spec, d, s)) {
+    add(F.diff, 'Chưa sửa số ở mặt hàng thiếu — sửa số, hoặc chọn "Đủ hàng, đúng số"');
+  }
   if (spec.lineMode == LineMode.editable) {
     for (final l in d.lines) {
       final e = s.lines[l.id];
@@ -327,7 +292,7 @@ List<FormIssue> checkForm(ActionSpec spec, RequestDetail d, ActionFormState s) {
       } else if (e.qty > r) {
         add(F.line(l.id), 'Dòng $name: ${w.verb} ${_fmt(e.qty)}, nhiều hơn số ${w.refWord} ${_fmt(r)} — sửa lại, không quá ${_fmt(r)}');
       } else if (e.qty != r && e.reason.trim().isEmpty && !spec.noDiff) {
-        add(F.lineReason(l.id), 'Dòng $name: ${w.verb} ${_fmt(e.qty)}, ${w.refWord} ${_fmt(r)} — ghi lý do thiếu');
+        add(F.lineReason(l.id), 'Dòng $name: ${w.verb} ${_fmt(e.qty)}, ${w.refWord} ${_fmt(r)} — chọn lý do thiếu');
       }
     }
   }
@@ -354,14 +319,7 @@ List<FormIssue> checkForm(ActionSpec spec, RequestDetail d, ActionFormState s) {
     }
   }
   if (spec.busTrip && s.busTrip.trim().length > 50) add(F.busTrip, 'Tên chuyến xe dài quá — rút gọn còn tối đa 50 chữ');
-  final g = geoCheck(spec, d, s);
-  if (spec.reason == Need.required && s.reason.trim().isEmpty) {
-    add(F.reason, 'Chưa ghi lý do — gõ lý do vào ô "Lý do"');
-  } else if (g != null && g.far && s.reason.trim().isEmpty) {
-    add(F.reason, 'Bạn đang cách ${g.label} khoảng ${formatDistance(g.distanceM!)} — ghi lý do vào ô "Lý do"');
-  } else if (g != null && g.noFix && s.reason.trim().isEmpty) {
-    add(F.gps, 'Chưa lấy được vị trí — bật Định vị rồi bấm "Lấy lại", hoặc ghi lý do vào ô "Lý do"');
-  }
+  if (spec.reason == Need.required && s.reason.trim().isEmpty) add(F.reason, 'Chưa chọn lý do — bấm một lý do ở trên');
   if (s.photos.length > 10) add(F.photos, 'Đang có ${s.photos.length} ảnh, chỉ được 10 — bấm dấu × trên ảnh để xoá bớt');
   for (final kind in spec.requiredPhotoKinds) {
     if (!s.photos.any((p) => p.kind == kind)) {
@@ -374,7 +332,7 @@ List<FormIssue> checkForm(ActionSpec spec, RequestDetail d, ActionFormState s) {
     add(F.photo('damage'), 'Có dòng thiếu / lệch — bấm "${photoKindLabel['damage']}" để chụp ít nhất 1 tấm');
   }
   if (spec.gps == Need.required && (s.lat == null || s.lng == null)) {
-    add(F.gps, 'Chưa lấy được vị trí — bật Định vị rồi bấm "Lấy lại"');
+    add(null, 'Máy chưa lấy được vị trí — bật Định vị trên điện thoại rồi bấm lại nút');
   }
   return out;
 }
@@ -383,26 +341,8 @@ List<FormIssue> checkForm(ActionSpec spec, RequestDetail d, ActionFormState s) {
 List<String> validateForm(ActionSpec spec, RequestDetail d, ActionFormState s) =>
     checkForm(spec, d, s).map((i) => i.message).toList();
 
-/// Lỗi máy chủ trả về → gắn vào đúng ô và viết lại theo mẫu "thiếu gì — làm gì" khi nhận ra câu; không nhận ra thì giữ nguyên
-/// (lỗi chung, hiện ở khối lỗi).
-FormIssue serverIssue(String message) {
-  final m = message.trim();
-  if (m == 'Mã bàn giao không đúng') return const FormIssue(F.handoverCode, 'Mã bàn giao chưa đúng — hỏi lại tài xế XECA rồi nhập lại');
-  if (m.startsWith('Phải nhập mã bàn giao') || m.startsWith('Thiếu mã bàn giao')) {
-    return const FormIssue(F.handoverCode, 'Chưa nhập mã bàn giao — nhờ tài xế XECA đọc mã 6 số');
-  }
-  if (m == 'Bắt buộc ảnh hàng') return FormIssue(F.photo('goods'), 'Chưa chụp ảnh hàng — bấm "Ảnh hàng" để chụp');
-  if (m == 'Phải nhập lý do') return const FormIssue(F.reason, 'Chưa ghi lý do — gõ lý do vào ô "Lý do"');
-  final far = RegExp(r'^Vị trí cách (.+) (\d+) m \(> (\d+) m\): phải ghi lý do$').firstMatch(m);
-  if (far != null) {
-    return FormIssue(F.reason, 'Bạn đang cách ${far[1]} khoảng ${formatDistance(int.parse(far[2]!))} '
-        '(chỉ được gửi trong vòng ${formatDistance(int.parse(far[3]!))}) — ghi lý do vào ô "Lý do"');
-  }
-  if (RegExp(r'^Cần toạ độ hiện tại tại .+, hoặc ghi lý do$').hasMatch(m)) {
-    return const FormIssue(F.gps, 'Chưa lấy được vị trí — bật Định vị rồi bấm "Lấy lại", hoặc ghi lý do vào ô "Lý do"');
-  }
-  return FormIssue(null, m);
-}
+/// Lỗi máy chủ trả về → gắn vào đúng ô, viết lại theo mẫu "thiếu gì — làm gì" (bảng ánh xạ ở server_errors.dart).
+FormIssue serverIssue(String message, [RequestDetail? d]) => serverIssueFor(message, d);
 
 /// Dựng `input` gửi `kv.request.act` (SPEC XECA §4.2).
 Map<String, dynamic> buildInput(ActionSpec spec, RequestDetail d, ActionFormState s) {

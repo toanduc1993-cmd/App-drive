@@ -1,0 +1,353 @@
+import 'package:intl/intl.dart';
+
+import '../utils/format.dart';
+import 'models.dart';
+
+/// Đợt B — cách ứng dụng đọc một đơn để hiện cho tài xế: nhóm trên danh sách, tên hàng chính, nút trên thẻ, "việc của bạn bây
+/// giờ / sau đó", màn "Xong". Toàn hàm thuần (kiểm thử được), không gọi máy chủ.
+
+// ── Hàng trong đơn ────────────────────────────────────────────────────────────
+
+/// Một mặt hàng = các dòng (lô) cùng mã hàng.
+class Product {
+  final String code;
+  final String name;
+  final String? unit;
+  final num qty;
+  final num? weight;
+  final List<ReqLine> lots;
+  const Product(this.code, this.name, this.unit, this.qty, this.weight, this.lots);
+}
+
+/// Gom dòng theo mã hàng, giữ thứ tự xuất hiện. Không cộng lẫn đơn vị giữa các mặt hàng.
+List<Product> productsOf(List<ReqLine> lines) {
+  final byCode = <String, List<ReqLine>>{};
+  for (final l in lines) {
+    byCode.putIfAbsent(l.productCode.isEmpty ? l.productName : l.productCode, () => []).add(l);
+  }
+  return [
+    for (final ls in byCode.values)
+      Product(
+        ls.first.productCode,
+        ls.first.productName.trim().isNotEmpty ? ls.first.productName.trim() : ls.first.productCode,
+        ls.first.unit,
+        ls.fold<num>(0, (a, l) => a + l.qty),
+        ls.every((l) => l.weight == null) ? null : ls.fold<num>(0, (a, l) => a + (l.weight ?? 0)),
+        ls,
+      ),
+  ];
+}
+
+/// Mặt hàng chính = nặng nhất (không có khối lượng thì mặt hàng đầu tiên).
+Product? mainProductOf(List<Product> ps) {
+  if (ps.isEmpty) return null;
+  final withW = ps.where((p) => p.weight != null).toList();
+  if (withW.isEmpty) return ps.first;
+  return withW.reduce((a, b) => b.weight! > a.weight! ? b : a);
+}
+
+/// Tóm tắt hàng cho thẻ đơn và đầu màn chi tiết.
+class GoodsSummary {
+  /// Tên mặt hàng chính; null = không biết (máy chủ cũ, chưa có chi tiết đã lưu).
+  final String? main;
+  final int count;
+  final List<String> names;
+  final num? weight;
+  final String? packs;
+  const GoodsSummary({this.main, this.count = 0, this.names = const [], this.weight, this.packs});
+
+  /// "Nước rửa chén 3,6kg" / phần "và 2 mặt hàng khác" tách riêng để in đậm phần tên.
+  String? get rest => main == null || count <= 1 ? null : 'và ${count - 1} mặt hàng khác';
+
+  /// "979,6 kg · 3 mặt hàng" — có số kiện thì "8 kiện · 312,5 kg".
+  String get sizeLine => [
+        if (packs != null) '$packs kiện',
+        if (weight != null) '${formatQty(weight)} kg',
+        if (packs == null && count > 0) '$count mặt hàng',
+      ].join(' · ');
+}
+
+/// Ưu tiên trường máy chủ gửi trong `my_jobs` (đợt B); máy chủ cũ thì lấy từ chi tiết đã lưu trên máy (tải sẵn khi mở danh sách).
+GoodsSummary summaryOf(Job j, {RequestDetail? cached}) {
+  if (j.mainProduct != null) {
+    return GoodsSummary(
+        main: j.mainProduct, count: j.productCount ?? 1, names: j.productNames, weight: j.totalWeight, packs: j.packsTotal);
+  }
+  final lines = cached?.lines ?? const <ReqLine>[];
+  if (lines.isEmpty) return GoodsSummary(weight: j.totalWeight, packs: j.packsTotal);
+  final ps = productsOf(lines);
+  return GoodsSummary(
+    main: mainProductOf(ps)?.name,
+    count: ps.length,
+    names: ps.map((p) => p.name).take(5).toList(),
+    weight: j.totalWeight,
+    packs: j.packsTotal,
+  );
+}
+
+// ── Nhóm trên danh sách và nút trên thẻ ───────────────────────────────────────
+
+enum JobGroup { newJob, doNow, waiting, done }
+
+/// Thứ tự ưu tiên khi đơn có nhiều thao tác: thao tác "đi tiếp" đứng trước, các lối rẽ (không nhận, báo thiếu, không giao
+/// được) không lên thẻ.
+const _primaryOrder = [
+  'accept_hn', 'schedule', 'pick_up', 'request_handover', 'receive_handover', 'confirm_diff_report', 'start_transit',
+  'request_stock_in', 'receive_px', 'ship', 'deliver', 'complete',
+];
+
+/// Thao tác chính của đơn với tài xế này; null = chưa tới lượt.
+/// [pendingDiff]: có biên bản chênh lệch tại bến đang chờ (máy chủ trả nút này suốt từ lúc bàn giao tới khi đóng đơn).
+String? primaryAction(Job j, {bool pendingDiff = false}) {
+  for (final a in _primaryOrder) {
+    if (!j.actions.contains(a)) continue;
+    if (a == 'confirm_diff_report' && !pendingDiff) continue;
+    // Đã báo thiếu, kho chưa sửa phiếu: máy chủ vẫn trả "Nhận hàng" nhưng bấm sẽ bị từ chối.
+    if (a == 'pick_up' && j.shortagePending) continue;
+    return a;
+  }
+  return null;
+}
+
+/// Chữ trên nút của thẻ đơn (vào thẳng thao tác).
+String cardButton(String action) => switch (action) {
+      'accept_hn' => 'Xem việc mới',
+      'schedule' => 'Hẹn giờ nhận ở bến',
+      'pick_up' => 'Nhận hàng ở kho',
+      'request_handover' => 'Tôi đã tới bến',
+      'receive_handover' => 'Nhận hàng tại bến',
+      'confirm_diff_report' => 'Xem biên bản chênh lệch',
+      'start_transit' || 'request_stock_in' => 'Đã về tới kho',
+      'receive_px' || 'ship' => 'Nhận hàng xuất kho',
+      'deliver' => 'Giao cho bưu điện',
+      'complete' => 'Chụp phiếu, hoàn tất',
+      _ => 'Xem đơn',
+    };
+
+/// Phần việc của tài xế này đã xong (đơn có thể chưa đóng: tài xế XECA giao ở bến xong là xong phần mình).
+bool myPartDone(Job j) {
+  const terminal = ['closed', 'completed', 'archived', 'returned', 'cancelled', 'rejected'];
+  if (terminal.contains(j.status)) return true;
+  if (j.leg == 1 && j.iAmXeca && !j.iAmPartner) {
+    return const ['handed_over', 'in_transit', 'awaiting_stock_in'].contains(j.status);
+  }
+  if (j.leg == 1) return j.status == 'awaiting_stock_in';
+  return false;
+}
+
+JobGroup groupOf(Job j, {bool pendingDiff = false}) {
+  final a = primaryAction(j, pendingDiff: pendingDiff);
+  if (a == 'accept_hn') return JobGroup.newJob;
+  if (a != null) return JobGroup.doNow;
+  if (myPartDone(j)) return JobGroup.done;
+  return JobGroup.waiting;
+}
+
+/// Chữ ngắn trên thẻ khi chưa tới lượt: "Chờ kho tổng xuất hàng".
+String waitingChip(Job j) {
+  final p = partnerName(j);
+  if (j.shortagePending) return 'Chờ kho sửa phiếu';
+  return switch (j.status) {
+    'waiting_confirm' => j.leg == 1 ? 'Chờ $p xác nhận đơn' : 'Chờ kho $p xác nhận',
+    'confirmed' => j.leg == 1 ? 'Chờ $p hẹn giờ nhận' : 'Chờ kho $p gán chuyến',
+    'scheduled' => 'Chờ điều phối giao tài xế XECA',
+    'hn_assigned' => 'Chờ tài xế XECA nhận việc',
+    'hn_accepted' => 'Chờ kho tổng xuất hàng',
+    'picked_up' => 'Tài xế XECA đang chở ra bến',
+    'awaiting_handover' => j.iAmXeca ? 'Chờ tài xế $p nhận hàng' : 'Tài xế XECA đã tới bến',
+    'handover_refused' => 'Chờ điều phối XECA xử lý',
+    'handed_over' || 'in_transit' => 'Đang chở về kho $p',
+    'awaiting_stock_in' => 'Chờ kho $p nhập hàng',
+    'assigned' => 'Chờ kho in phiếu xuất kho',
+    'shipped' => 'Đang giao bưu điện',
+    'delivered' => 'Chờ chụp phiếu đã ký',
+    _ => j.statusText,
+  };
+}
+
+String partnerName(Job j) => (j.hubPartner ?? '').trim().isEmpty ? 'đối tác' : j.hubPartner!.trim();
+String stationName(Job j) => (j.stationName ?? '').trim().isEmpty ? 'bến xe' : j.stationName!.trim();
+
+/// Nhãn loại chuyến: "Về kho Sao Nghệ" / "Đi bưu điện".
+String kindLabel(Job j) => j.leg == 1 ? 'Về kho ${partnerName(j)}' : 'Đi bưu điện';
+
+final _hm = DateFormat('HH:mm');
+final _dm = DateFormat('dd/MM');
+
+/// "hôm nay", "ngày mai 23/12", "hôm qua", "25/12".
+String dayWord(DateTime d, DateTime now) {
+  final a = DateTime(d.year, d.month, d.day), b = DateTime(now.year, now.month, now.day);
+  final diff = a.difference(b).inDays;
+  if (diff == 0) return 'hôm nay';
+  if (diff == 1) return 'ngày mai ${_dm.format(d)}';
+  if (diff == -1) return 'hôm qua';
+  return _dm.format(d);
+}
+
+DateTime? _t(String? s) => s == null ? null : DateTime.tryParse(s)?.toLocal();
+
+/// Mốc giờ góc phải thẻ đơn.
+String timeLabel(Job j, DateTime now) {
+  if (j.leg == 2) {
+    final d = _t(j.requestedDate);
+    return d == null ? '' : 'Giao ${dayWord(d, now)}';
+  }
+  if (j.iAmXeca && !j.iAmPartner) {
+    final arrive = _t(j.hnArriveTime);
+    if (arrive != null) return 'Giao ở bến ${_hm.format(arrive)}${_sameDay(arrive, now) ? '' : ' ${dayWord(arrive, now)}'}';
+    final d = _t(j.requestedDate);
+    return d == null ? '' : _cap(dayWord(d, now));
+  }
+  final pick = _t(j.pickupTime);
+  if (pick == null) return 'Chưa hẹn giờ';
+  return 'Ở bến ${_hm.format(pick)} ${dayWord(pick, now)}';
+}
+
+bool _sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
+String _cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
+
+/// Dòng nơi lấy / nơi giao trên thẻ.
+String routeLine(Job j, GoodsSummary g) {
+  if (j.leg == 2) {
+    return g.names.isEmpty ? 'Lấy ở ${j.pickup.name}' : 'Lấy ở ${j.pickup.name}: ${g.names.join(', ')}';
+  }
+  if (j.iAmXeca && !j.iAmPartner) return 'Lấy ở ${j.pickup.name}, giao xe ${partnerName(j)} ở ${stationName(j)}';
+  return 'Nhận từ tài xế XECA ở ${stationName(j)}, chở về ${j.drop.name}';
+}
+
+/// Tên in to nhất trên thẻ: đơn đi bưu điện = tên bưu điện; đơn về kho = tên hàng chính (máy chủ cũ: điểm đến).
+({String head, String? rest}) cardTitle(Job j, GoodsSummary g) {
+  if (j.leg == 2) return (head: j.drop.name, rest: null);
+  if (g.main == null) return (head: j.drop.name, rest: null);
+  return (head: g.main!, rest: g.rest);
+}
+
+/// Mã đơn tách phần đầu và 5 số cuối (in đậm).
+({String head, String tail}) splitCode(String code) =>
+    code.length <= 5 ? (head: '', tail: code) : (head: code.substring(0, code.length - 5), tail: code.substring(code.length - 5));
+
+/// Ô tìm: số → theo đuôi mã đơn; chữ → theo tên hàng / nơi giao.
+bool matchesSearch(Job j, GoodsSummary g, String query) {
+  final q = foldVi(query.trim());
+  if (q.isEmpty) return true;
+  if (RegExp(r'^\d+$').hasMatch(q)) return j.code.replaceAll(RegExp(r'\D'), '').endsWith(q) || j.code.contains(q);
+  final hay = foldVi([j.code, j.drop.name, j.pickup.name, g.main ?? '', ...g.names].join(' '));
+  return q.split(RegExp(r'\s+')).every(hay.contains);
+}
+
+/// Chữ thường, bỏ dấu tiếng Việt — gõ "nuoc rua" vẫn tìm được "Nước rửa".
+String foldVi(String s) {
+  const from = 'àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ';
+  const to = 'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd';
+  final lower = s.toLowerCase();
+  final b = StringBuffer();
+  for (final ch in lower.split('')) {
+    final i = from.indexOf(ch);
+    b.write(i < 0 ? ch : to[i]);
+  }
+  return b.toString();
+}
+
+// ── Việc của bạn bây giờ / sau đó ─────────────────────────────────────────────
+
+/// Các việc của tài xế này trong đơn, theo thứ tự.
+List<String> myTasks(Job j) {
+  final p = partnerName(j);
+  if (j.leg == 2) return const ['nhận hàng xuất kho', 'giao cho bưu điện'];
+  if (j.iAmXeca && !j.iAmPartner) return ['nhận hàng ở kho', 'giao cho xe $p ở bến'];
+  return ['hẹn giờ nhận ở bến', 'nhận hàng tại bến', 'chở về kho $p'];
+}
+
+/// Đang ở việc thứ mấy (0..n-1); n = đã xong hết phần mình.
+int myTaskIndex(Job j) {
+  final s = j.status;
+  if (j.leg == 2) {
+    if (const ['waiting_confirm', 'confirmed', 'assigned'].contains(s)) return 0;
+    if (const ['shipped', 'delivered'].contains(s)) return 1;
+    return 2;
+  }
+  if (j.iAmXeca && !j.iAmPartner) {
+    if (const ['waiting_confirm', 'confirmed', 'scheduled', 'hn_assigned', 'hn_accepted'].contains(s)) return 0;
+    if (const ['picked_up', 'awaiting_handover', 'handover_refused'].contains(s)) return 1;
+    return 2;
+  }
+  if (const ['waiting_confirm', 'confirmed'].contains(s)) return 0;
+  if (const ['scheduled', 'hn_assigned', 'hn_accepted', 'picked_up', 'awaiting_handover', 'handover_refused'].contains(s)) return 1;
+  if (const ['handed_over', 'in_transit'].contains(s)) return 2;
+  return 3;
+}
+
+/// "Việc 1 trên 2 của bạn: nhận hàng ở kho" + "Sau đó: giao cho xe Sao Nghệ ở bến".
+({String now, String? next, int index, int total}) progressOf(Job j) {
+  final tasks = myTasks(j);
+  final i = myTaskIndex(j);
+  if (i >= tasks.length) return (now: 'Bạn đã xong phần việc của mình ở đơn này', next: null, index: i, total: tasks.length);
+  return (
+    now: 'Việc ${i + 1} trên ${tasks.length} của bạn: ${tasks[i]}',
+    next: i + 1 < tasks.length ? 'Sau đó: ${tasks[i + 1]}' : null,
+    index: i,
+    total: tasks.length,
+  );
+}
+
+// ── Màn "Xong" ────────────────────────────────────────────────────────────────
+
+/// Sau một thao tác thành công: đã xong gì, việc tiếp theo, nút đi tiếp.
+class DoneInfo {
+  final String title;
+  final String nextTitle;
+  final String? nextSub;
+  /// Nút chính: 'directions_station' | 'directions_drop' | 'directions_post' | null (chỉ "Về danh sách việc").
+  final String? go;
+  const DoneInfo(this.title, this.nextTitle, {this.nextSub, this.go});
+}
+
+DoneInfo doneInfo(String action, Job j) {
+  final p = partnerName(j);
+  final arrive = _t(j.hnArriveTime);
+  final pick = _t(j.pickupTime);
+  return switch (action) {
+    'accept_hn' => DoneInfo('Đã nhận việc', 'Nhận hàng ở ${j.pickup.name}', nextSub: 'Khi kho xuất hàng xong, điện thoại sẽ báo'),
+    'decline_hn' => const DoneInfo('Đã báo không nhận việc', 'Không còn việc ở đơn này', nextSub: 'Điều phối sẽ giao cho người khác'),
+    'pick_up' => DoneInfo('Đã nhận hàng ở kho', 'Chở hàng tới ${stationName(j)}',
+        nextSub: arrive == null ? 'Giao cho xe $p' : 'Giao cho xe $p trước ${_hm.format(arrive)}', go: 'directions_station'),
+    'report_pickup_diff' => const DoneInfo('Đã báo thiếu hàng cho kho', 'Chờ kho sửa lại phiếu',
+        nextSub: 'Phiếu sửa xong, điện thoại báo và bạn quay lại bấm xác nhận nhận hàng'),
+    'schedule' => DoneInfo('Đã chốt lịch', pick == null ? 'Nhận hàng ở bến' : 'Nhận hàng ở bến ${_hm.format(pick)} ${dayWord(pick, DateTime.now())}',
+        nextSub: 'Tài xế XECA tới bến, điện thoại sẽ báo'),
+    'receive_handover' => DoneInfo('Đã nhận hàng tại bến', 'Chở hàng về ${j.drop.name}',
+        nextSub: 'Về tới kho thì bấm "Đã về tới kho"', go: 'directions_drop'),
+    'refuse_handover' => const DoneInfo('Đã từ chối nhận hàng', 'Chờ điều phối XECA gọi', nextSub: 'Điều phối sẽ gọi cho hai bên để xử lý'),
+    'confirm_diff_report' => const DoneInfo('Đã xác nhận biên bản', 'Không còn việc ở đơn này'),
+    'start_transit' || 'request_stock_in' => DoneInfo('Đã báo kho nhập hàng', 'Không còn việc ở đơn này',
+        nextSub: 'Kho $p đếm và nhập hàng là xong'),
+    'receive_px' || 'ship' => DoneInfo('Đã nhận hàng xuất kho', 'Giao cho ${j.drop.name}', go: 'directions_post'),
+    'deliver' => const DoneInfo('Đã lưu phần đã giao', 'Chụp phiếu đã ký, hoàn tất', nextSub: 'Đơn nằm ở "Cần làm ngay" với nút "Chụp phiếu, hoàn tất"'),
+    'complete' => DoneInfo('Đã giao xong, hoàn tất đơn', 'Mang liên phiếu giấy về nộp cho kho $p'),
+    'delivery_failed' => const DoneInfo('Đã báo không giao được', 'Giao lại sau', nextSub: 'Đơn vẫn nằm trong "Việc của tôi". Kho và điều phối đã được báo'),
+    _ => const DoneInfo('Đã xong', 'Xem việc tiếp theo trong danh sách'),
+  };
+}
+
+/// Giờ phần việc của tài xế xong (để gom "Đã xong hôm nay"): trường máy chủ mới, không có thì giờ cập nhật đơn.
+DateTime? doneAt(Job j) => _t(j.myDoneAt) ?? _t(j.updatedAt);
+
+// ── Màn chờ (09) ──────────────────────────────────────────────────────────────
+
+/// "Đang chờ kho tổng xuất hàng" + nút sẽ hiện khi tới lượt ("Nhận hàng ở kho"); null = phần mình không còn việc.
+({String who, String? next}) waitingOf(Job j) {
+  final chip = waitingChip(j);
+  final who = chip.startsWith('Chờ ') ? chip.substring(4) : chip[0].toLowerCase() + chip.substring(1);
+  final s = j.status;
+  String? next;
+  if (j.leg == 2) {
+    if (const ['waiting_confirm', 'confirmed', 'assigned'].contains(s)) next = 'Nhận hàng xuất kho';
+    if (s == 'delivered') next = 'Chụp phiếu, hoàn tất';
+  } else if (j.iAmXeca && !j.iAmPartner) {
+    if (const ['waiting_confirm', 'confirmed', 'scheduled', 'hn_assigned', 'hn_accepted'].contains(s)) next = 'Nhận hàng ở kho';
+  } else {
+    if (s == 'waiting_confirm') next = 'Hẹn giờ nhận ở bến';
+    if (const ['confirmed', 'scheduled', 'hn_assigned', 'hn_accepted', 'picked_up', 'awaiting_handover'].contains(s)) next = 'Nhận hàng tại bến';
+  }
+  return (who: who, next: next);
+}

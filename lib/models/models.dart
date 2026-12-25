@@ -37,7 +37,10 @@ class Place {
   final double? lat;
   final double? lng;
   final String? contact;
-  const Place({required this.name, this.address, this.lat, this.lng, this.contact});
+  /// Người nhận ở bưu điện (YCBS-03 gói A): tên và số riêng, dùng cho nút "Gọi người nhận".
+  final String? contactName;
+  final String? contactPhone;
+  const Place({required this.name, this.address, this.lat, this.lng, this.contact, this.contactName, this.contactPhone});
 
   factory Place.fromJson(dynamic j) {
     if (j is! Map) return const Place(name: '—');
@@ -47,6 +50,8 @@ class Place {
       lat: _num(j['lat'])?.toDouble(),
       lng: _num(j['lng'])?.toDouble(),
       contact: j['contact']?.toString(),
+      contactName: (j['contact_name'] ?? '').toString().trim().isEmpty ? null : '${j['contact_name']}',
+      contactPhone: (j['contact_phone'] ?? '').toString().trim().isEmpty ? null : '${j['contact_phone']}',
     );
   }
 }
@@ -71,11 +76,27 @@ class Job {
   final String? hubName;
   /// Chuyến xe khách tài xế đối tác chốt ở b4 (YCBS-01 §5.2).
   final String? busTrip;
+  /// Tên điểm bàn giao tại bến (vd "Bến xe Nước Ngầm") — máy chủ mới gửi trong thông tin kho trung chuyển; null với máy chủ cũ.
+  final String? stationName;
+  /// Đợt B — trường thêm của `my_jobs` (máy chủ cũ không có → null / rỗng, thẻ đơn hiện như trước):
+  /// tên mặt hàng nặng nhất, số mặt hàng (theo mã hàng), vài tên mặt hàng, giờ thao tác cuối của chính tài xế.
+  final String? mainProduct;
+  final int? productCount;
+  final List<String> productNames;
+  final String? myDoneAt;
+  /// Tổng số kiện (chữ, vd "8") — chỉ khi máy chủ bật số kiện.
+  final String? packsTotal;
+  final String? updatedAt;
+  final String? receiverTime;
+  /// Đã báo thiếu ở bước 7, đang chờ kho sửa số xuất (chỉ có trong chi tiết đơn).
+  final bool shortagePending;
 
   const Job({
     required this.id, required this.code, required this.leg, required this.status, required this.statusText,
     required this.pickup, required this.drop, this.requestedDate, this.pickupTime, this.hnArriveTime,
     this.actions = const [], this.myRoles = const [], this.totalWeight, this.hubPartner, this.hubName, this.busTrip,
+    this.stationName, this.mainProduct, this.productCount, this.productNames = const [], this.myDoneAt, this.packsTotal,
+    this.updatedAt, this.receiverTime, this.shortagePending = false,
   });
 
   factory Job.fromJson(Map j) => Job(
@@ -96,7 +117,30 @@ class Job {
         hubPartner: _hub(j)?['partner']?.toString(),
         hubName: _hub(j)?['name']?.toString(),
         busTrip: j['bus_trip']?.toString(),
+        stationName: _str(_hub(j)?['station_name']),
+        mainProduct: _str(j['main_product']),
+        productCount: _num(j['product_count'])?.toInt(),
+        productNames: (j['product_names'] as List? ?? const []).map((e) => '$e').where((e) => e.trim().isNotEmpty).toList(),
+        myDoneAt: _str(j['my_done_at']),
+        packsTotal: _str(j['packs_total']),
+        updatedAt: _str(j['updated_at']),
+        receiverTime: _str(j['receiver_time']),
+        shortagePending: _shortagePending(j),
       );
+
+  static String? _str(dynamic v) => v == null || '$v'.trim().isEmpty ? null : '$v';
+
+  /// Cùng điều kiện với máy chủ (lib/shortage.js pending): có báo thiếu, chưa bị từ chối, ứng với lần báo xuất kho hiện tại.
+  static bool _shortagePending(Map j) {
+    final meta = j['meta'];
+    if (meta is! Map || meta['shortage'] is! Map) return false;
+    final sh = meta['shortage'] as Map;
+    return sh['declined_at'] == null && _num(sh['report_no']) == (_num(j['shipped_report_no']) ?? 0);
+  }
+
+  bool get isLeg1 => leg == 1;
+  bool get iAmXeca => myRoles.contains('drv_hn');
+  bool get iAmPartner => myRoles.contains('drv_sn');
 
   static Map? _hub(Map j) => j['hub'] is Map ? j['hub'] as Map : (j['hub_info'] is Map ? j['hub_info'] as Map : null);
 
@@ -216,33 +260,6 @@ class KvDocument {
       KvDocument(kind: '${j['kind']}', no: '${j['no'] ?? ''}', status: '${j['status'] ?? ''}', step: _num(j['step'])?.toInt());
 }
 
-/// Toạ độ phải ở gần khi gửi yêu cầu bàn giao (b8) / yêu cầu nhập kho (b11) — máy chủ gửi trong chi tiết (`geo`).
-class GeoPoint {
-  final double lat;
-  final double lng;
-  const GeoPoint(this.lat, this.lng);
-  static GeoPoint? fromJson(dynamic j) {
-    if (j is! Map) return null;
-    final lat = _num(j['lat'])?.toDouble(), lng = _num(j['lng'])?.toDouble();
-    return lat == null || lng == null ? null : GeoPoint(lat, lng);
-  }
-}
-
-class HubGeo {
-  /// Điểm bàn giao tại bến (b8).
-  final GeoPoint? station;
-  /// Kho trung chuyển (b11).
-  final GeoPoint? warehouse;
-  final double radiusM;
-  const HubGeo({this.station, this.warehouse, this.radiusM = 500});
-  static HubGeo? fromJson(dynamic j) {
-    if (j is! Map) return null;
-    final r = _num(j['radius_m'])?.toDouble();
-    return HubGeo(station: GeoPoint.fromJson(j['station']), warehouse: GeoPoint.fromJson(j['warehouse']),
-        radiusM: r != null && r > 0 ? r : 500);
-  }
-}
-
 class RequestDetail {
   final Job job;
   final int version;
@@ -255,14 +272,14 @@ class RequestDetail {
   final List<String> driverActions;
   final Counterpart? counterpart;
   final List<KvDocument> documents;
-  /// Toạ độ để ứng dụng tự tính khoảng cách trước khi gửi (b8, b11). null: máy chủ chưa gửi — để máy chủ kiểm như trước.
-  final HubGeo? geo;
   const RequestDetail({required this.job, required this.version, this.handoverCode, this.handoverHash, required this.lines,
-      required this.checkpoints, required this.driverActions, this.counterpart, this.documents = const [], this.geo});
+      required this.checkpoints, required this.driverActions, this.counterpart, this.documents = const []});
 
   factory RequestDetail.fromJson(Map j) {
     final req = Map<String, dynamic>.from(j['request'] as Map);
     req['roles'] = j['roles'];
+    // Đợt B: nút của đơn ở chi tiết = driver_actions (để dùng chung cách chọn việc chính với thẻ đơn).
+    req['actions'] = j['driver_actions'] ?? const [];
     if (j['hub'] is Map) req['hub_info'] = j['hub'];
     final meta = req['meta'] is Map ? req['meta'] as Map : const {};
     final metaHandover = meta['handover'] is Map ? meta['handover'] as Map : const {};
@@ -277,7 +294,6 @@ class RequestDetail {
       driverActions: (j['driver_actions'] as List? ?? const []).map((e) => '$e').toList(),
       counterpart: Counterpart.fromJson(j['counterpart']),
       documents: (j['documents'] as List? ?? const []).whereType<Map>().map(KvDocument.fromJson).toList(),
-      geo: HubGeo.fromJson(j['geo']),
     );
   }
 

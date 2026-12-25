@@ -80,7 +80,7 @@ void main() {
         'Chưa chụp ảnh — bấm "Ảnh hàng hỏng / thiếu" để chụp ít nhất 1 tấm',
       ]));
       s.lines['l1']!.qty = 38;
-      expect(validateForm(spec, d, s), contains('Dòng Gạo: nhận 38, kho xuất 40 — ghi lý do thiếu'));
+      expect(validateForm(spec, d, s), contains('Dòng Gạo: nhận 38, kho xuất 40 — chọn lý do thiếu'));
       s
         ..lines['l1']!.reason = 'Thiếu 2 bao'
         ..photos.add(const Photo('/c.jpg', 'damage'));
@@ -114,9 +114,9 @@ void main() {
       final d = detail();
       final s = initialState(spec, d);
       expect(validateForm(spec, d, s), containsAll([
-        'Chưa ghi lý do — gõ lý do vào ô "Lý do"',
+        'Chưa chọn lý do — bấm một lý do ở trên',
         'Chưa chụp ảnh hiện trường — bấm "Ảnh hiện trường" để chụp',
-        'Chưa lấy được vị trí — bật Định vị rồi bấm "Lấy lại"',
+        'Máy chưa lấy được vị trí — bật Định vị trên điện thoại rồi bấm lại nút',
       ]));
     });
 
@@ -188,12 +188,16 @@ void main() {
       final s = initialState(spec, d);
       expect(validateForm(spec, d, s), containsAll([
         'Chưa ghi tên người nhận — hỏi tên nhân viên bưu điện rồi gõ vào ô',
-        'Chưa lấy được vị trí — bật Định vị rồi bấm "Lấy lại"',
+        'Máy chưa lấy được vị trí — bật Định vị trên điện thoại rồi bấm lại nút',
       ]));
       s
         ..receiverName = 'Chị Lan'
         ..lat = 18.8
         ..lng = 105.6;
+      // Đợt B: ứng dụng không chọn sẵn "Nhận đủ" hộ tài xế.
+      expect(s.goodsChoice, isNull);
+      expect(validateForm(spec, d, s), ['Chưa chọn — bấm "Nhận đủ" hoặc "Nhận thiếu"']);
+      s.goodsChoice = 'ok';
       expect(validateForm(spec, d, s), isEmpty);
       expect(buildInput(spec, d, s)['confirm_by'], 'Chị Lan');
     });

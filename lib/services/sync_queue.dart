@@ -29,6 +29,9 @@ class QueueItem {
   final List<Map<String, dynamic>> pendingPhotos;
   final Map<String, dynamic> ctx;
   final DateTime createdAt;
+  /// Đợt B: thao tác này chỉ gửi sau khi thao tác [dependsOn] (cùng đơn) đã được máy chủ ghi nhận — vd `ship` sau `receive_px`,
+  /// `request_stock_in` sau `start_transit`. Thao tác trước bị từ chối thì thao tác này không gửi.
+  final String? dependsOn;
   String state; // pending | waiting | rejected
   String? error;
   int attempts;
@@ -36,13 +39,14 @@ class QueueItem {
   QueueItem({
     required this.id, required this.account, required this.requestId, required this.requestCode, required this.action,
     required this.title, required this.input, required this.pendingPhotos, required this.ctx, required this.createdAt,
-    this.state = 'pending', this.error, this.attempts = 0,
+    this.state = 'pending', this.error, this.attempts = 0, this.dependsOn,
   });
 
   Map<String, dynamic> toJson() => {
         'id': id, 'account': account, 'request_id': requestId, 'request_code': requestCode, 'action': action,
         'title': title, 'input': input, 'pending_photos': pendingPhotos, 'ctx': ctx,
         'created_at': createdAt.toIso8601String(), 'state': state, 'error': error, 'attempts': attempts,
+        if (dependsOn != null) 'depends_on': dependsOn,
       };
 
   factory QueueItem.fromJson(Map j) => QueueItem(
@@ -53,6 +57,7 @@ class QueueItem {
         ctx: Map<String, dynamic>.from(j['ctx'] as Map? ?? const {}),
         createdAt: DateTime.parse('${j['created_at']}'),
         state: '${j['state'] ?? 'pending'}', error: j['error'] as String?, attempts: (j['attempts'] as num?)?.toInt() ?? 0,
+        dependsOn: j['depends_on'] as String?,
       );
 }
 
@@ -137,6 +142,13 @@ class SyncQueue extends ChangeNotifier {
     _items.add(item);
     await _save();
     notifyListeners();
+    // Thao tác trước (cùng chuỗi) còn chờ gửi: thao tác này xếp sau, gửi ở nền theo đúng thứ tự.
+    if (item.dependsOn != null && _items.any((i) => i.id == item.dependsOn)) {
+      await _applyLocally(item);
+      _schedule();
+      notifyListeners();
+      return SubmitResult.queued;
+    }
     try {
       await _send(item, expectedVersion: expectedVersion);
       await _remove(item);
@@ -188,6 +200,19 @@ class SyncQueue extends ChangeNotifier {
     for (final item in ordered) {
       final key = '${item.account}:${item.requestId}';
       if (blocked.contains(key)) continue;
+      final dep = item.dependsOn == null ? null : _items.where((i) => i.id == item.dependsOn).firstOrNull;
+      if (dep != null && dep.state == 'rejected') {
+        // Thao tác trước bị từ chối: không gửi thao tác sau (vd không gửi "hoàn tất" khi "đã giao" chưa được ghi nhận).
+        item.state = 'rejected';
+        item.error = 'Chưa gửi vì bước "${dep.title}" chưa được ghi nhận — mở đơn để làm lại';
+        await _save();
+        notifyListeners();
+        continue;
+      }
+      if (dep != null) {
+        blocked.add(key);
+        continue;
+      }
       if (await TokenStorage.tokensOf(item.account) == null) {
         item.error = 'Cần đăng nhập lại tài khoản ${item.account} để đồng bộ';
         blocked.add(key);
