@@ -774,6 +774,47 @@ void main() {
     });
   });
 
+  group('Về kho khi máy chủ chưa tự ghi bước 10 (máy chủ cũ, hoặc thiết lập tắt)', () {
+    testWidgets('bước 10 gửi được, bước 11 bị đòi lý do vị trí: gửi lại theo phiên bản mới, không báo "đơn vừa thay đổi"', (tester) async {
+      Map<String, dynamic> at(String status, int version, List<String> actions) {
+        final m = detailJson(status: status, actions: actions);
+        return {...m, 'request': {...(m['request'] as Map), 'version': version}, 'roles': ['drv_sn']};
+      }
+
+      server.detail = at('handed_over', 4, const ['start_transit', 'request_stock_in']);
+      http.Response fail(String code, [List<String> details = const []]) => http.Response(
+          jsonEncode({'data': null, 'error': {'code': 'EXECUTE_ERROR', 'message': code, 'details': details}, 'meta': {}}), 200,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+      server.onAct = (args) {
+        final input = args[2] as Map;
+        final ctx = args.length > 3 && args[3] is Map ? args[3] as Map : const {};
+        final cur = ((server.detail!['request'] as Map)['version'] as num).toInt();
+        final expected = ctx['expected_version'];
+        if (expected != null && expected != cur) return fail('VERSION_CONFLICT');
+        if (args[1] == 'start_transit') {
+          server.detail = at('in_transit', cur + 1, const ['request_stock_in']);
+          return ok({'status': 'in_transit'});
+        }
+        if (input['reason'] == null) return fail('VALIDATION', ['Vị trí cách Kho Nghi Lộc 244900 m (> 500 m): phải ghi lý do']);
+        server.detail = at('awaiting_stock_in', cur + 1, const []);
+        return ok({'status': 'awaiting_stock_in'});
+      };
+      final d = RequestDetail.fromJson(server.detail!);
+      await openScreen(tester, () => TransitScreen(detail: d), size: const Size(400, 900));
+      await tester.tap(find.text('Đã về tới kho, báo kho nhập hàng'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ActionFormScreen), findsOneWidget);
+      await tester.tap(find.text('Đã tới kho, máy báo sai vị trí'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Gửi lại'));
+      await tester.pumpAndSettle();
+      expect(find.text('Tôi hiểu rồi'), findsNothing, reason: 'không bị "đơn vừa thay đổi"');
+      expect(find.byType(DoneScreen), findsOneWidget);
+      expect(server.acts.map((a) => a[1]).toList(), ['start_transit', 'request_stock_in', 'request_stock_in']);
+      stopTimers();
+    });
+  });
+
   group('Đợt B — gộp hai thao tác (nhận phiếu + nhận hàng xuất kho; về kho)', () {
     RequestDetail shipOut({String px = 'printed'}) => RequestDetail.fromJson({
           'request': {'id': 'r2', 'code': 'KV2-THU-2', 'leg': 2, 'status': 'assigned', 'version': 3, 'meta': {}},

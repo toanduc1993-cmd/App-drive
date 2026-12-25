@@ -443,7 +443,15 @@ class _TransitScreenState extends ConsumerState<TransitScreen> {
       // Máy chủ đòi lý do vì vị trí → mở phần lý do (bước 10 nếu đã gửi thì đã được ghi nhận).
       final reason = e.details.map((m) => serverIssueFor(m, d)).where((i) => i.field == F.reason).toList();
       if (reason.isNotEmpty && actionSpecs['request_stock_in'] != null) {
-        await pushThenLeave(context, ActionFormScreen(spec: actionSpecs['request_stock_in']!, detail: d, initialIssues: reason));
+        // Bước 10 vừa gửi được thì đơn đã đổi phiên bản: tải lại chi tiết, kẻo gửi lại bị "đơn vừa thay đổi".
+        var fresh = d;
+        try {
+          fresh = await ref.refresh(detailProvider(d.job.id).future);
+        } on Object {
+          // Không tải được thì dùng bản đang có; máy chủ vẫn kiểm lúc gửi lại.
+        }
+        if (!mounted) return;
+        await pushThenLeave(context, ActionFormScreen(spec: actionSpecs['request_stock_in']!, detail: fresh, initialIssues: reason));
         return;
       }
       if (await handleRunError(context, e) && mounted) Navigator.of(context).pop(true);
