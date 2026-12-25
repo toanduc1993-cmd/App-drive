@@ -571,7 +571,7 @@ class _ShipOutScreenState extends ConsumerState<ShipOutScreen> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const KindTag(text: 'Đi bưu điện', post: true),
             const SizedBox(height: 8),
-            Text(j.drop.name, style: AppTheme.sora(size: 21)),
+            Text(dropName(j), style: AppTheme.sora(size: 21)),
             Text(g.sizeLine, style: AppTheme.manrope(size: 17, weight: FontWeight.w800)),
           ]),
         ),

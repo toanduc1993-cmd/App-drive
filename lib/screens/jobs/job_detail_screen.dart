@@ -247,7 +247,7 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> with RouteAwa
     if (j.leg == 2) {
       blocks.add(PlaceBlock(label: 'Lấy hàng ở', name: j.pickup.name, sub: j.pickup.address,
           directions: () => openDirections(j.pickup.name, j.pickup.address), callLabel: 'Gọi kho', phone: j.pickup.contactPhone));
-      blocks.add(PlaceBlock(label: 'Giao cho', name: j.drop.name, sub: j.drop.address,
+      blocks.add(PlaceBlock(label: 'Giao cho', name: postName(j.drop), sub: j.drop.address,
           directions: () => openDirections(j.drop.name, j.drop.address), callLabel: 'Gọi bưu điện', phone: j.drop.contactPhone));
     } else if (j.iAmXeca && !j.iAmPartner) {
       blocks.add(PlaceBlock(label: 'Lấy hàng ở', name: j.pickup.name, sub: j.pickup.address,
@@ -514,7 +514,7 @@ class TokhaiScreen extends StatelessWidget {
             Text(_status[tk?.status] ?? tk?.status ?? '', style: AppTheme.manrope(size: 16, color: AppColors.inkSoft)),
             const SizedBox(height: 6),
             Text('Đơn ${d.job.code}', style: AppTheme.manrope(size: 16)),
-            Text('Từ ${d.job.pickup.name} tới ${d.job.drop.name}', style: AppTheme.manrope(size: 16, color: AppColors.inkSoft)),
+            Text('Từ ${d.job.pickup.name} tới ${dropName(d.job)}', style: AppTheme.manrope(size: 16, color: AppColors.inkSoft)),
           ]),
         ),
         const SizedBox(height: 12),

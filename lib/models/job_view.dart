@@ -230,9 +230,32 @@ String routeLine(Job j, GoodsSummary g) {
   return 'Nhận từ tài xế XECA ở ${stationName(j)}, chở về ${j.drop.name}';
 }
 
+// Phần địa chỉ là cấp xã: "Xã …", "Phường …", "Thị trấn …", "Đặc khu …" (cả dạng viết tắt "X.", "P.", "TT.").
+// Cùng quy tắc với communeOf / postName ở máy chủ (lib/zalo-basic.js, ycbs03.3).
+final _commune = RegExp(r'^(xã|phường|thị trấn|đặc khu|x\.|p\.|tt\.)\s*\S', caseSensitive: false, unicode: true);
+
+/// Phần cấp xã của [address] (tách theo dấu phẩy); không có thì ''.
+String communeOf(String? address) =>
+    (address ?? '').split(',').map((x) => x.trim()).firstWhere(_commune.hasMatch, orElse: () => '');
+
+/// Tên bưu điện (1.3.0+21): trên chính thức mọi điểm giao chặng 2 đều tên "Bưu điện" — tên trống hoặc đúng bằng "Bưu điện" thì
+/// ghép xã lấy từ địa chỉ ("Bưu điện Xã Vạn An"); không tách được xã thì ghép cả địa chỉ. Tên đã đầy đủ thì giữ nguyên.
+String postName(Place p) {
+  final name = p.name.trim();
+  final generic = name.isEmpty || name == '—' || name.toLowerCase() == 'bưu điện';
+  if (!generic) return name;
+  final addr = (p.address ?? '').trim();
+  final c = communeOf(addr);
+  final where = c.isNotEmpty ? c : addr;
+  return where.isEmpty ? 'Bưu điện' : 'Bưu điện $where';
+}
+
+/// Tên nơi giao để hiện cho tài xế: chặng 2 = tên bưu điện theo [postName]; chặng 1 = tên kho như máy chủ gửi.
+String dropName(Job j) => j.leg == 2 ? postName(j.drop) : j.drop.name;
+
 /// Tên in to nhất trên thẻ: đơn đi bưu điện = tên bưu điện; đơn về kho = tên hàng chính (máy chủ cũ: điểm đến).
 ({String head, String? rest}) cardTitle(Job j, GoodsSummary g) {
-  if (j.leg == 2) return (head: j.drop.name, rest: null);
+  if (j.leg == 2) return (head: dropName(j), rest: null);
   if (g.main == null) return (head: j.drop.name, rest: null);
   return (head: g.main!, rest: g.rest);
 }
@@ -246,7 +269,7 @@ bool matchesSearch(Job j, GoodsSummary g, String query) {
   final q = foldVi(query.trim());
   if (q.isEmpty) return true;
   if (RegExp(r'^\d+$').hasMatch(q)) return j.code.replaceAll(RegExp(r'\D'), '').endsWith(q) || j.code.contains(q);
-  final hay = foldVi([j.code, j.drop.name, j.pickup.name, g.main ?? '', ...g.names].join(' '));
+  final hay = foldVi([j.code, j.drop.name, dropName(j), j.pickup.name, g.main ?? '', ...g.names].join(' '));
   return q.split(RegExp(r'\s+')).every(hay.contains);
 }
 
@@ -336,7 +359,7 @@ DoneInfo doneInfo(String action, Job j) {
     'confirm_diff_report' => const DoneInfo('Đã xác nhận biên bản', 'Không còn việc ở đơn này'),
     'start_transit' || 'request_stock_in' => DoneInfo('Đã báo kho nhập hàng', 'Không còn việc ở đơn này',
         nextSub: 'Kho $p đếm và nhập hàng là xong'),
-    'receive_px' || 'ship' => DoneInfo('Đã nhận hàng xuất kho', 'Giao cho ${j.drop.name}', go: 'directions_post'),
+    'receive_px' || 'ship' => DoneInfo('Đã nhận hàng xuất kho', 'Giao cho ${dropName(j)}', go: 'directions_post'),
     'deliver' => const DoneInfo('Đã lưu phần đã giao', 'Chụp phiếu đã ký, hoàn tất', nextSub: 'Đơn nằm ở "Cần làm ngay" với nút "Chụp phiếu, hoàn tất"'),
     'complete' => DoneInfo('Đã giao xong, hoàn tất đơn', 'Mang liên phiếu giấy về nộp cho kho $p'),
     'delivery_failed' => const DoneInfo('Đã báo không giao được', 'Giao lại sau', nextSub: 'Đơn vẫn nằm trong "Việc của tôi". Kho và điều phối đã được báo'),

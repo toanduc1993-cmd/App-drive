@@ -40,7 +40,8 @@ class DoneScreen extends StatelessWidget {
             Text(info.title, key: const Key('done-title'), textAlign: TextAlign.center, style: AppTheme.sora(size: 26)),
             const SizedBox(height: 8),
             Text(
-              ['Đơn $tail', if (weight != null) weight, 'lúc ${DateFormat('HH:mm').format(DateTime.now())}'].join(' · '),
+              key: const Key('done-sub'),
+              ['Đơn $tail', if (j.leg == 2) dropName(j), if (weight != null) weight, 'lúc ${DateFormat('HH:mm').format(DateTime.now())}'].join(' · '),
               textAlign: TextAlign.center,
               style: AppTheme.manrope(size: 16, color: AppColors.inkSoft),
             ),

@@ -624,7 +624,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
         return [
           PlaceBlock(
             label: 'Giao tại',
-            name: post.name,
+            name: postName(post),
             sub: [if (post.contactName != null) 'Người nhận: ${post.contactName}', if (post.address != null) post.address!].join(' · '),
             directions: () => openDirections(post.name, post.address),
             callLabel: 'Gọi người nhận',
@@ -636,7 +636,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
       case 'refuse_handover':
         return [_lead('Đơn $_tail · ${g.sizeLine}')];
       case 'delivery_failed':
-        return [_lead('${d.job.drop.name} · đơn $_tail${g.packs == null ? '' : ' · ${g.packs} kiện'}')];
+        return [_lead('${dropName(d.job)} · đơn $_tail${g.packs == null ? '' : ' · ${g.packs} kiện'}')];
       case 'decline_hn':
         return [_lead('Đơn $_tail. Bạn không nhận thì điều phối sẽ giao việc cho người khác.')];
       case 'schedule':
@@ -661,7 +661,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
               : 'Máy chủ cần thêm lý do mới ghi nhận bạn đã về tới kho. Chọn lý do rồi bấm "Gửi lại".'),
         ];
       case 'complete':
-        return [_lead('${d.job.drop.name} · đơn $_tail. Chụp phiếu đã ký và hàng tại bưu điện để hoàn tất.')];
+        return [_lead('${dropName(d.job)} · đơn $_tail. Chụp phiếu đã ký và hàng tại bưu điện để hoàn tất.')];
       default:
         return [if (spec.hint != null) _lead(spec.hint!)];
     }
