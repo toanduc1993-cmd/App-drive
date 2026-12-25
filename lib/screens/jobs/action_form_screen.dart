@@ -608,7 +608,6 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> with Widget
         onLink: _linkLabel == null ? null : _openLink,
         secondary: spec.name == 'refuse_handover' ? 'Quay lại nhận hàng' : null,
         onSecondary: spec.name == 'refuse_handover' ? () => Navigator.of(context).maybePop() : null,
-        footnote: spec.name == 'deliver' ? 'Xong, bạn mang liên phiếu giấy về nộp cho kho ${partnerName(d.job)}.' : null,
         busyLabel: _locating ? 'Đang lấy vị trí…' : null,
       ),
     ));
@@ -720,16 +719,6 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> with Widget
   }
 
   List<Widget> _outro() {
-    if (spec.name == 'pick_up' && d.doc('tokhai') != null) {
-      return [
-        const SizedBox(height: 10),
-        Row(children: [
-          const Icon(Icons.check, color: AppColors.green),
-          const SizedBox(width: 8),
-          Text('Đã có tờ khai điện tử', style: AppTheme.manrope(size: 16, weight: FontWeight.w800, color: const Color(0xFF16794A))),
-        ]),
-      ];
-    }
     if (spec.name == 'report_pickup_diff') {
       return [
         const SizedBox(height: 12),
@@ -1187,9 +1176,11 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> with Widget
       ),
       _step('Chuyến xe khách (nếu đã biết)'),
       _marked(F.busTrip, TextField(
+        key: const Key('bus-trip'),
         maxLength: 50,
         style: AppTheme.manrope(size: 16),
-        decoration: const InputDecoration(hintText: 'Ví dụ: xe 21:00 đi Vinh'),
+        // Vẫn giới hạn 50 ký tự, không hiện bộ đếm "0/50" (1.3.0+22).
+        decoration: const InputDecoration(hintText: 'Ví dụ: xe 21:00 đi Vinh', counterText: ''),
         onChanged: (v) {
           _s.busTrip = v;
           _recheck(F.busTrip);

@@ -332,7 +332,7 @@ void main() {
       await tester.tap(find.byKey(const Key('count-ok-ST900')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('photo-goods')), findsOneWidget);
-      expect(find.text('Đã có tờ khai điện tử'), findsOneWidget);
+      expect(find.text('Đã có tờ khai điện tử'), findsNothing, reason: '1.3.0+22 bỏ dòng này (thiếu tờ khai vẫn báo lỗi)');
       expect(find.descendant(of: submit(), matching: find.text('Xác nhận đã nhận đủ hàng')), findsOneWidget);
       expect(statusText('Còn 1 việc: chụp ảnh hàng'), findsOneWidget, reason: 'câu trung tính trước khi bấm');
       stopTimers();
@@ -1040,7 +1040,6 @@ void main() {
       expect(kNotSent, 'Chưa gửi được. Kiểm tra mạng rồi bấm lại; vẫn không được thì gọi vận hành XECA');
       final texts = [
         for (final s in actionSpecs.values) ...[s.title, s.button, s.hint ?? ''],
-        logLabel('archive'),
         for (final st in ['completed', 'archived', 'delivered', 'in_transit']) waitingText(detail(status: st, actions: const [])),
       ];
       for (final t in texts) {
@@ -1117,7 +1116,7 @@ void main() {
     });
   });
 
-  group('Mục 10, 11 — màn chi tiết và nhật ký', () {
+  group('Mục 10, 11 — màn chi tiết (1.3.0+22 bỏ nhật ký các bước)', () {
     test('chưa tới lượt: ghi rõ đang chờ ai làm gì', () {
       expect(waitingText(detail(status: 'awaiting_handover', actions: const [])), 'Đang chờ tài xế Sao Nghệ nhận hàng tại bến.');
       expect(waitingText(detail(status: 'scheduled', actions: const [])), 'Đang chờ vận hành XECA phân công tài xế XECA.');
@@ -1142,20 +1141,5 @@ void main() {
       expect(visibleActions(confirmed), isEmpty);
     });
 
-    test('nhật ký: mọi thao tác có nhãn tiếng Việt, không hiện tên kỹ thuật', () {
-      const serverActions = ['ingest', 'dispatch', 'source_update', 'source_cancel', 'lilog_shipped', 'lilog_adjusted',
-        'lilog_lot_updated', 'lilog_shortage_declined', 'pickup_shortage', 'pickup_empty', 'system_notify', 'confirm', 'reject',
-        'reassign_sn', 'set_receiver', 'schedule', 'assign_hn', 'accept_hn', 'decline_hn', 'pick_up', 'report_pickup_diff',
-        'request_handover', 'receive_handover', 'confirm_diff_report', 'refuse_handover', 'start_transit', 'request_stock_in',
-        'stock_in', 'report_weight_diff', 'propose_lot_change', 'assign_trip', 'unassign_trip', 'print_px', 'receive_px',
-        'set_packs', 'ship', 'deliver', 'delivery_failed', 'return_to_warehouse', 'complete', 'archive', 'receive_copy3', 'add_note'];
-      for (final a in serverActions) {
-        expect(logLabel(a), isNot('Cập nhật đơn'), reason: '$a chưa có nhãn riêng');
-        expect(logLabel(a).contains('_'), isFalse);
-      }
-      expect(logLabel('lilog_shipped'), 'Kho tổng đã xuất kho — có tờ khai');
-      expect(logLabel('assign_hn'), 'Phân công tài xế XECA');
-      expect(logLabel('thao_tac_moi_cua_may_chu'), 'Cập nhật đơn', reason: 'thao tác lạ cũng không hiện tên kỹ thuật');
-    });
   });
 }

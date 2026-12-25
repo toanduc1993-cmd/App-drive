@@ -68,7 +68,7 @@ class _SyncHostState extends ConsumerState<SyncHost> with WidgetsBindingObserver
   Widget build(BuildContext context) => Column(children: [Expanded(child: widget.child), const NetBanner()]);
 }
 
-/// Băng trạng thái mạng + số thao tác chờ (URD 8.1).
+/// Băng việc chờ gửi + trạng thái mạng (URD 8.1) — chỉ hiện khi có việc chờ gửi.
 class NetBanner extends StatelessWidget {
   const NetBanner({super.key});
 
@@ -79,11 +79,14 @@ class NetBanner extends StatelessWidget {
       builder: (context, _) {
         final status = NetMonitor.instance.status;
         final n = SyncQueue.instance.pendingCount;
-        final (Color? bg, String? text) = switch (status) {
-          NetStatus.offline => (AppColors.red, 'Mất mạng – việc đã bấm sẽ tự gửi khi có mạng'),
-          NetStatus.weak => (AppColors.amber, 'Mạng yếu – đang gửi'),
-          NetStatus.online => n > 0 ? (AppColors.brand, 'Đang gửi lên máy chủ') : (null, null),
-        };
+        // 1.3.0+22: mất mạng đã có một dải trong màn (OfflineStrip); dải dưới chỉ hiện khi có việc chờ gửi.
+        final (Color? bg, String? text) = n == 0
+            ? (null, null)
+            : switch (status) {
+                NetStatus.offline => (AppColors.red, 'Mất mạng – việc đã bấm sẽ tự gửi khi có mạng'),
+                NetStatus.weak => (AppColors.amber, 'Mạng yếu – đang gửi'),
+                NetStatus.online => (AppColors.brand, 'Đang gửi lên máy chủ'),
+              };
         if (bg == null) return const SizedBox.shrink();
         return Material(
           color: bg,

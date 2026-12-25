@@ -1,61 +1,6 @@
 import 'action_spec.dart';
 import 'models.dart';
 
-/// Nhãn tiếng Việt cho mọi thao tác ghi trong "Nhật ký các bước" (1.1.2+10) — không hiện tên kỹ thuật (lilog_shipped,
-/// assign_hn…). Khớp tên thao tác của máy chủ (modules/xeca-khovan/lib/state-machine.js, ingest.js, transition.js).
-const _logLabels = <String, String>{
-  // Hệ thống / kho tổng
-  'ingest': 'Nhận đơn từ kho tổng',
-  'dispatch': 'Báo cho vận hành',
-  'source_update': 'Kho tổng sửa đơn',
-  'source_cancel': 'Kho tổng huỷ đơn',
-  'lilog_shipped': 'Kho tổng đã xuất kho — có tờ khai',
-  'lilog_adjusted': 'Kho tổng sửa số xuất kho — tờ khai mới',
-  'lilog_lot_updated': 'Kho tổng sửa lô / hạn dùng',
-  'lilog_shortage_declined': 'Thủ kho không đồng ý số báo thiếu — đếm lại',
-  'pickup_shortage': 'Tài xế XECA báo thiếu hàng tại kho tổng',
-  'pickup_empty': 'Tài xế XECA báo không có hàng của đơn',
-  'system_notify': 'Hệ thống báo đã nhập kho',
-  // Chặng 1 — vận hành
-  'confirm': 'Đối tác xác nhận đơn',
-  'reject': 'Đối tác từ chối đơn',
-  'reassign_sn': 'Đổi tài xế đối tác',
-  'set_receiver': 'Cập nhật người nhận tại bến',
-  'assign_hn': 'Phân công tài xế XECA',
-  'stock_in': 'Nhập kho trung chuyển',
-  'report_weight_diff': 'Kho báo lệch khối lượng',
-  'add_note': 'Ghi chú của vận hành',
-  // Chặng 1 — tài xế
-  'schedule': 'Chốt lịch nhận hàng tại bến',
-  'accept_hn': 'Tài xế XECA nhận việc',
-  'decline_hn': 'Tài xế XECA từ chối việc',
-  'pick_up': 'Tài xế XECA nhận hàng tại kho tổng',
-  'report_pickup_diff': 'Tài xế XECA báo thiếu hàng cho kho',
-  'request_handover': 'Yêu cầu bàn giao tại bến',
-  'receive_handover': 'Tài xế đối tác nhận hàng tại bến',
-  'confirm_diff_report': 'Tài xế XECA xác nhận biên bản chênh lệch',
-  'refuse_handover': 'Tài xế đối tác từ chối nhận tại bến',
-  'start_transit': 'Bắt đầu chở về kho',
-  'request_stock_in': 'Yêu cầu nhập kho',
-  // Chặng 2
-  'propose_lot_change': 'Kho đề xuất đổi lô',
-  'assign_trip': 'Gán chuyến giao',
-  'unassign_trip': 'Gỡ chuyến giao',
-  'print_px': 'In phiếu xuất kho',
-  'receive_px': 'Tài xế nhận phiếu xuất kho',
-  'set_packs': 'Ghi tổng số kiện',
-  'ship': 'Xuất kho đi giao',
-  'deliver': 'Giao cho bưu điện',
-  'delivery_failed': 'Không giao được',
-  'return_to_warehouse': 'Trả hàng về kho',
-  'complete': 'Hoàn tất giao',
-  'archive': 'Kho nhận lại 2 liên phiếu',
-  'receive_copy3': 'XECA nhận liên 3',
-};
-
-/// Nhãn của một dòng nhật ký. Thao tác chưa có trong danh sách: ghi "Cập nhật đơn", không hiện tên kỹ thuật.
-String logLabel(String action) => _logLabels[action] ?? 'Cập nhật đơn';
-
 /// Khi tài khoản này chưa tới lượt: "Đang chờ (ai) (làm gì)" theo trạng thái đơn (1.1.2+10), thay cho câu
 /// "Chưa có việc cần làm ở bước này". [partner]: tên đối tác của kho trung chuyển.
 String waitingText(RequestDetail d) {

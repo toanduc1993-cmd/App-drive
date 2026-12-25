@@ -48,7 +48,6 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> with RouteAwa
   String get requestId => widget.requestId;
   ModalRoute<void>? _route;
   Timer? _timer;
-  DateTime? _reloadedAt;
   bool _autoOpened = false;
 
   @override
@@ -84,10 +83,7 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> with RouteAwa
     _reload();
   }
 
-  void _reload() {
-    ref.invalidate(detailProvider(requestId));
-    setState(() => _reloadedAt = DateTime.now());
-  }
+  void _reload() => ref.invalidate(detailProvider(requestId));
 
   @override
   void didPopNext() => _reload();
@@ -143,7 +139,6 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> with RouteAwa
     final done = action == null && myPartDone(j);
     final g = summaryOf(j, cached: d);
     final t = cardTitle(j, g);
-    final prog = progressOf(j);
     final atStation = action == null && showingHandoverCode(j);
     final waiting = action == null && !done && !atStation;
     return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
@@ -158,16 +153,9 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> with RouteAwa
             TextSpan(text: t.head, style: AppTheme.sora(size: 22)),
             if (t.rest != null) TextSpan(text: ' ${t.rest}', style: AppTheme.sora(size: 22, weight: FontWeight.w600, color: AppColors.inkSoft)),
           ])),
-          const SizedBox(height: 12),
-          Row(children: [
-            Expanded(child: _Tile(big: g.weight == null ? '—' : '${formatQty(g.weight)} kg', small: 'Khối lượng')),
-            const SizedBox(width: 12),
-            Expanded(
-              child: g.packs != null
-                  ? _Tile(big: '${g.packs} kiện', small: '${g.count} mặt hàng')
-                  : _Tile(big: '${productsOf(d.lines).length} mặt hàng', small: 'Xem ở dưới'),
-            ),
-          ]),
+          const SizedBox(height: 6),
+          Text(detailSizeLine(g, d.lines.isEmpty ? g.count : productsOf(d.lines).length), key: const Key('size-line'),
+              style: AppTheme.manrope(size: 17, weight: FontWeight.w800)),
         ]),
       ),
       const SizedBox(height: 12),
@@ -184,42 +172,21 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> with RouteAwa
             ),
           ]),
         )
-      else if (waiting) ...[
-        _WaitingCard(j: j),
-        const SizedBox(height: 12),
-        _NextTasks(j: j),
-      ] else if (done)
+      else if (waiting)
+        _WaitingCard(j: j)
+      else if (done)
         FlowCard(
           key: const Key('my-part-done'),
           color: AppColors.tintGreen,
           child: Row(children: [
             const Icon(Icons.check_circle, color: AppColors.green, size: 28),
             const SizedBox(width: 12),
-            Expanded(child: Text(prog.now, style: AppTheme.sora(size: 17))),
-          ]),
-        )
-      else
-        FlowCard(
-          key: const Key('progress'),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              for (var i = 0; i < prog.total; i++) ...[
-                if (i > 0) const SizedBox(width: 8),
-                Expanded(
-                  child: Container(
-                    height: 9,
-                    decoration: BoxDecoration(color: i <= prog.index ? AppColors.brand : AppColors.line, borderRadius: BorderRadius.circular(6)),
-                  ),
-                ),
-              ],
-            ]),
-            const SizedBox(height: 12),
-            Text(prog.now, style: AppTheme.sora(size: 17)),
-            if (prog.next != null) Text(prog.next!, style: AppTheme.manrope(size: 16, color: AppColors.inkSoft)),
+            Expanded(child: Text('Bạn đã xong phần việc của mình ở đơn này', style: AppTheme.sora(size: 17))),
           ]),
         ),
-      const SizedBox(height: 12),
-      if (!waiting) ..._places(d),
+      // Tới lượt mình: không có thẻ tiến độ — nút ở đáy màn ghi việc phải làm (1.3.0+22 bỏ mọi dạng nhật ký các bước).
+      if (atStation || waiting || done) const SizedBox(height: 12),
+      ..._places(d),
       _Goods(d: d),
       if (d.doc('tokhai') != null) ...[
         const SizedBox(height: 12),
@@ -229,13 +196,8 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> with RouteAwa
           onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TokhaiScreen(d: d))),
         ),
       ],
-      _Photos(d: d),
-      if (waiting)
-        Padding(
-          padding: const EdgeInsets.only(top: 14),
-          child: Text('Tự cập nhật lúc ${_hm.format(_reloadedAt ?? DateTime.now())}', key: const Key('auto-updated'),
-              textAlign: TextAlign.center, style: AppTheme.manrope(size: 16, weight: FontWeight.w700, color: AppColors.inkSoft)),
-        ),
+      // Ảnh đã chụp chỉ hiện khi tài xế đã xong phần việc của đơn.
+      if (done) _Photos(d: d),
     ]);
   }
 
@@ -247,14 +209,20 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> with RouteAwa
     final pick = DateTime.tryParse(j.pickupTime ?? '')?.toLocal();
     final c = d.counterpart;
     final blocks = <Widget>[];
+    // Chưa lấy hàng: nơi lấy và nơi giao; đã lấy hàng: chỉ nơi giao (1.3.0+22).
+    final picked = pickedUp(j);
     if (j.leg == 2) {
-      blocks.add(PlaceBlock(label: 'Lấy hàng ở', name: j.pickup.name, sub: j.pickup.address,
+      if (!picked) {
+        blocks.add(PlaceBlock(label: 'Lấy hàng ở', name: j.pickup.name, sub: j.pickup.address,
           directions: () => openDirections(j.pickup.name, j.pickup.address), callLabel: 'Gọi kho', phone: j.pickup.contactPhone));
+      }
       blocks.add(PlaceBlock(label: 'Giao cho', name: postName(j.drop), sub: j.drop.address,
           directions: () => openDirections(j.drop.name, j.drop.address), callLabel: 'Gọi bưu điện', phone: j.drop.contactPhone));
     } else if (j.iAmXeca && !j.iAmPartner) {
-      blocks.add(PlaceBlock(label: 'Lấy hàng ở', name: j.pickup.name, sub: j.pickup.address,
+      if (!picked) {
+        blocks.add(PlaceBlock(label: 'Lấy hàng ở', name: j.pickup.name, sub: j.pickup.address,
           directions: () => openDirections(j.pickup.name, j.pickup.address), callLabel: 'Gọi thủ kho', phone: j.pickup.contactPhone));
+      }
       blocks.add(PlaceBlock(
         label: arrive == null ? 'Giao cho' : 'Giao cho · trước ${_hm.format(arrive)} ${dayWord(arrive, now)}',
         name: 'Xe $p, ${stationName(j)}',
@@ -265,12 +233,14 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> with RouteAwa
       ));
       if (c != null && c.changedAt != null) blocks.add(_ReceiverChanged(requestId: requestId, at: c.changedAt!));
     } else {
-      blocks.add(PlaceBlock(
+      if (!picked) {
+        blocks.add(PlaceBlock(
         label: pick == null ? 'Nhận hàng ở' : 'Nhận hàng ở · ${_hm.format(pick)} ${dayWord(pick, now)}',
         name: stationName(j),
         sub: [if ((j.busTrip ?? '').isNotEmpty) 'Chuyến ${j.busTrip}', 'Tài xế XECA giao tại bến'].join(' · '),
         directions: () => openDirections(stationName(j)),
       ));
+      }
       blocks.add(PlaceBlock(label: 'Chở về', name: j.drop.name, sub: j.drop.address,
           directions: () => openDirections(j.drop.name, j.drop.address), callLabel: 'Gọi kho', phone: j.drop.contactPhone));
     }
@@ -317,21 +287,6 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> with RouteAwa
   }
 }
 
-class _Tile extends StatelessWidget {
-  const _Tile({required this.big, required this.small});
-  final String big;
-  final String small;
-  @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(color: AppColors.tintBlue, borderRadius: BorderRadius.circular(14)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(big, style: AppTheme.sora(size: 20)),
-          Text(small, style: AppTheme.manrope(size: 15, color: AppColors.inkSoft)),
-        ]),
-      );
-}
-
 /// 09 — "Chưa tới lượt bạn".
 class _WaitingCard extends StatelessWidget {
   const _WaitingCard({required this.j});
@@ -366,32 +321,6 @@ class _WaitingCard extends StatelessWidget {
   }
 }
 
-class _NextTasks extends StatelessWidget {
-  const _NextTasks({required this.j});
-  final Job j;
-  @override
-  Widget build(BuildContext context) {
-    final tasks = myTasks(j);
-    final from = myTaskIndex(j).clamp(0, tasks.length);
-    final rest = tasks.sublist(from);
-    if (rest.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: FlowCard(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Sau đó bạn làm ${rest.length} việc', style: AppTheme.sora(size: 17)),
-          const SizedBox(height: 6),
-          for (final (i, t) in rest.indexed)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text('${i + 1}. ${t[0].toUpperCase()}${t.substring(1)}', style: AppTheme.manrope(size: 16, color: AppColors.inkSoft)),
-            ),
-        ]),
-      ),
-    );
-  }
-}
-
 /// Hàng trong đơn: mỗi mặt hàng một dòng, bấm mới mở các lô; dòng tổng không cộng lẫn đơn vị.
 class _Goods extends StatefulWidget {
   const _Goods({required this.d});
@@ -405,7 +334,6 @@ class _GoodsState extends State<_Goods> {
   @override
   Widget build(BuildContext context) {
     final ps = productsOf(widget.d.lines);
-    final w = widget.d.job.totalWeight;
     return FlowCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Hàng trong đơn', style: AppTheme.sora(size: 17)),
@@ -451,11 +379,6 @@ class _GoodsState extends State<_Goods> {
               ]),
             ),
         ],
-        const Divider(height: 20),
-        Row(children: [
-          Expanded(child: Text('Tổng ${ps.length} mặt hàng', style: AppTheme.sora(size: 16))),
-          if (w != null) Text('${formatQty(w)} kg', style: AppTheme.sora(size: 16)),
-        ]),
       ]),
     );
   }

@@ -63,7 +63,8 @@ class AccountScreen extends ConsumerWidget {
           padding: EdgeInsets.zero,
           child: Column(children: [
             ListTile(title: const Text('Phiên bản'), trailing: Text(AppInfo.label)),
-            ListTile(title: const Text('Máy chủ'), trailing: Text(AppConfig.instance.apiHost)),
+            // Bản chính thức không hiện địa chỉ máy chủ (1.3.0+22); bản thử vẫn hiện để biết đang nối đâu.
+            if (!AppConfig.instance.isProd) ListTile(title: const Text('Máy chủ'), trailing: Text(AppConfig.instance.apiHost)),
             const EnvBadge(),
           ]),
         ),

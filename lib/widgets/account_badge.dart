@@ -40,15 +40,17 @@ class DriverTypeTag extends StatelessWidget {
   }
 }
 
-/// Tài khoản đang dùng: username + nhãn loại tài xế. Đặt trên AppBar để luôn biết mình đang là ai.
+/// Tài khoản đang dùng: username + nhãn loại tài xế. Đặt trên AppBar để luôn biết mình đang là ai — chỉ khi máy có từ hai tài khoản.
 class AccountBadge extends ConsumerWidget {
   const AccountBadge({super.key, this.onTap});
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final me = ref.watch(sessionProvider).me;
-    if (me == null) return const SizedBox.shrink();
+    final session = ref.watch(sessionProvider);
+    final me = session.me;
+    // Máy chỉ có một tài khoản (1.3.0+22): không hiện tên tài khoản — "Việc của tôi" chỉ còn biểu tượng tài khoản.
+    if (me == null || session.accounts.length < 2) return const SizedBox.shrink();
     // Không chiếm quá nửa thanh tiêu đề: tiêu đề màn phải đọc đủ (rà đợt A, mục D); tên dài thì tên tài khoản rút gọn.
     return ConstrainedBox(
       constraints: BoxConstraints(

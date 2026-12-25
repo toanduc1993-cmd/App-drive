@@ -21,6 +21,7 @@ import '../../services/sync_queue.dart';
 import '../../services/token_storage.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/format.dart';
+import '../../widgets/account_badge.dart';
 import '../../widgets/flow_kit.dart';
 import '../../widgets/qty_field.dart';
 import '../../widgets/top_notice.dart';
@@ -344,17 +345,6 @@ class _CountScreenState extends ConsumerState<CountScreen> {
       ] else
         const SizedBox(height: 12),
       for (final p in done) _DoneRow(p: p, onRecount: () => _recount(p)),
-      if (_loaded && todo.isNotEmpty) ...[
-        const SizedBox(height: 4),
-        FlowCard(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Đếm xong thì làm tiếp', style: AppTheme.sora(size: 17)),
-            const SizedBox(height: 6),
-            Text(_atBus ? '1. Chụp ảnh hàng' : '1. Chụp ảnh hàng trên xe', style: AppTheme.manrope(size: 16, color: AppColors.inkSoft)),
-            Text(_atBus ? '2. Gõ mã 6 số tài xế XECA đọc' : '2. Xác nhận đã nhận hàng', style: AppTheme.manrope(size: 16, color: AppColors.inkSoft)),
-          ]),
-        ),
-      ],
       if (allCounted && !_atBus && shorts.isNotEmpty) ...[
         const SizedBox(height: 6),
         FlowCard(
@@ -388,18 +378,6 @@ class _CountScreenState extends ConsumerState<CountScreen> {
             if (errs['photos'] != null) _ErrText(errs['photos']!),
           ]),
         ),
-        if (!_atBus && d.doc('tokhai')?.status == 'issued')
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: Row(children: [
-              const Icon(Icons.check, color: AppColors.green, size: 20),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text('Đã có tờ khai điện tử',
-                    style: AppTheme.manrope(size: 16, weight: FontWeight.w800, color: const Color(0xFF16794A))),
-              ),
-            ]),
-          ),
         if (_atBus) ...[
           const StepTitle('Gõ mã 6 số tài xế XECA đọc'),
           KeyedSubtree(
@@ -429,7 +407,7 @@ class _CountScreenState extends ConsumerState<CountScreen> {
 
     final refuse = _atBus && d.driverActions.contains('refuse_handover');
     return Scaffold(
-      appBar: AppBar(title: BarTitle(title)),
+      appBar: AppBar(title: BarTitle(title), actions: const [Padding(padding: EdgeInsets.only(right: 8), child: Center(child: AccountBadge()))]),
       body: !_loaded
           ? const Center(child: CircularProgressIndicator())
           : ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: body),
@@ -798,7 +776,7 @@ class _ShortageScreenState extends State<ShortageScreen> {
     var n = 0;
     String num0() => '${++n}. ';
     return Scaffold(
-      appBar: AppBar(title: const BarTitle('Ghi hàng thiếu')),
+      appBar: AppBar(title: const BarTitle('Ghi hàng thiếu'), actions: const [Padding(padding: EdgeInsets.only(right: 8), child: Center(child: AccountBadge()))]),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
         FlowCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

@@ -109,7 +109,8 @@ class _JobsScreenState extends ConsumerState<JobsScreen> with WidgetsBindingObse
       const OfflineStrip(),
       const _RejectedCard(),
       const _SavedAtLine(),
-      if (!empty || searching)
+      // Ô tìm chỉ hiện khi có từ 6 đơn (1.3.0+22).
+      if (list.length >= kSearchFrom || searching)
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: TextField(
@@ -138,26 +139,28 @@ class _JobsScreenState extends ConsumerState<JobsScreen> with WidgetsBindingObse
       final hits = [...list, ...doneList.where((d) => !list.any((j) => j.id == d.id))]
           .where((j) => matchesSearch(j, summaryOf(j, cached: ref.watch(cachedDetailProvider(j.id)).valueOrNull), _q))
           .toList();
+      final dupHits = duplicateTails(hits);
       children.add(hits.isEmpty
           ? Padding(
               padding: const EdgeInsets.symmetric(vertical: 40),
               child: Text('Không có đơn nào khớp "${_q.trim()}"', textAlign: TextAlign.center,
                   style: AppTheme.manrope(size: 16, color: AppColors.inkSoft)),
             )
-          : Column(children: [for (final j in hits) JobCard(job: j, onChanged: _refresh)]));
+          : Column(children: [for (final j in hits) JobCard(job: j, onChanged: _refresh, fullCode: dupHits.contains(splitCode(j.code).tail))]));
     } else if (empty) {
       children.add(const _EmptyState());
     } else {
+      // Nhiều việc mới: gộp một băng; "Xem" mở việc cần lấy sớm nhất, xong thì băng hiện việc còn lại.
       final news = groups[JobGroup.newJob]!;
-      for (final j in news) {
-        children.add(_NewJobBanner(job: j, count: news.length, onChanged: _refresh));
-      }
+      final first = earliestNew(news);
+      if (first != null) children.add(_NewJobBanner(key: Key('new-jobs-${first.id}'), job: first, count: news.length, onChanged: _refresh));
+      final dup = duplicateTails([...groups[JobGroup.doNow]!, ...groups[JobGroup.waiting]!]);
       for (final (g, title) in [(JobGroup.doNow, 'Cần làm ngay'), (JobGroup.waiting, 'Đang chờ người khác')]) {
         final js = groups[g]!;
         if (js.isEmpty) continue;
         children.add(StepTitle('$title · ${js.length} đơn'));
         for (final j in js) {
-          children.add(JobCard(job: j, onChanged: _refresh));
+          children.add(JobCard(job: j, onChanged: _refresh, fullCode: dup.contains(splitCode(j.code).tail)));
         }
       }
     }
@@ -206,7 +209,7 @@ class _EmptyState extends StatelessWidget {
 
 /// Băng xanh đầu danh sách: việc mới chờ nhận.
 class _NewJobBanner extends ConsumerStatefulWidget {
-  const _NewJobBanner({required this.job, required this.count, required this.onChanged});
+  const _NewJobBanner({super.key, required this.job, required this.count, required this.onChanged});
   final Job job;
   final int count;
   final Future<void> Function() onChanged;
@@ -248,7 +251,7 @@ class _NewJobBannerState extends ConsumerState<_NewJobBanner> {
             child: Row(children: [
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('$count việc mới chờ bạn nhận', style: AppTheme.manrope(size: 15, weight: FontWeight.w700, color: Colors.white70)),
+                  Text(count == 1 ? 'Việc mới chờ bạn nhận' : '$count việc mới chờ bạn nhận', key: const Key('new-jobs-count'), style: AppTheme.manrope(size: 15, weight: FontWeight.w700, color: Colors.white70)),
                   Text([t.head, if (g.weight != null) '${formatQty(g.weight)} kg'].join(' · '),
                       style: AppTheme.sora(size: 18, color: Colors.white)),
                   if (d != null)
@@ -295,13 +298,18 @@ Future<void> _go(BuildContext context, WidgetRef ref, Job job, String action, Fu
   await onChanged();
 }
 
+/// Ô tìm chỉ hiện khi danh sách có từ bấy nhiêu đơn (1.3.0+22).
+const kSearchFrom = 6;
+
 /// Không mở được đơn vì lỗi không phải của máy chủ (1.3.0+22).
 const kNotOpened = 'Chưa mở được đơn. Kiểm tra mạng rồi bấm lại; vẫn không được thì gọi vận hành XECA';
 
 /// Thẻ một đơn (bản phác 01 / 10).
 class JobCard extends ConsumerWidget {
-  const JobCard({super.key, required this.job, this.onChanged});
+  const JobCard({super.key, required this.job, this.onChanged, this.fullCode = false});
   final Job job;
+  /// Hai đơn đang hiện trùng 5 số cuối: hiện mã đầy đủ.
+  final bool fullCode;
   final Future<void> Function()? onChanged;
 
   @override
@@ -349,9 +357,9 @@ class JobCard extends ConsumerWidget {
           Row(children: [
             Expanded(
               child: Text.rich(TextSpan(children: [
-                TextSpan(text: 'Mã đơn ${code.head}', style: AppTheme.manrope(size: 16, color: AppColors.inkSoft)),
+                TextSpan(text: fullCode ? 'Đơn ${code.head}' : 'Đơn ', style: AppTheme.manrope(size: 16, color: AppColors.inkSoft)),
                 TextSpan(text: code.tail, style: AppTheme.sora(size: 19)),
-              ])),
+              ]), key: Key('card-code-${job.id}')),
             ),
             TextButton(
               key: Key('view-${job.id}'),

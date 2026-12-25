@@ -34,6 +34,13 @@ import 'package:xeca_driver/screens/jobs/job_detail_screen.dart';
 import 'package:xeca_driver/services/screen_lock.dart';
 import 'package:xeca_driver/models/server_errors.dart';
 import 'package:xeca_driver/models/reasons.dart';
+import 'package:xeca_driver/screens/jobs/done_screen.dart';
+import 'package:xeca_driver/screens/jobs/step_screens.dart';
+import 'package:xeca_driver/screens/account/account_screen.dart';
+import 'package:xeca_driver/services/net_monitor.dart';
+import 'package:xeca_driver/services/token_storage.dart';
+import 'package:xeca_driver/widgets/account_badge.dart';
+import 'package:xeca_driver/widgets/sync_host.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -308,7 +315,7 @@ void main() {
       await openScreen(tester, () => CountScreen(step: 9, detail: detail()), size: const Size(360, 640));
       await countAll(tester);
       final code = find.byKey(const Key('code-input'));
-      await tester.ensureVisible(code);
+      await tester.scrollUntilVisible(code, 200, scrollable: find.byType(Scrollable).first);
       await tester.pumpAndSettle();
       await tester.showKeyboard(code);
       tester.view.viewInsets = const FakeViewPadding(bottom: 260);
@@ -999,6 +1006,330 @@ void main() {
       expect(postName(const Place(name: 'Bưu điện', address: 'Thôn 3, Xã Vạn An, Bắc Ninh')), 'Bưu điện Xã Vạn An', reason: 'quy tắc cũ giữ nguyên');
       expect(postName(const Place(name: 'Bưu điện Nghi Lộc', address: 'Bưu điện Cửa Lò')), 'Bưu điện Nghi Lộc', reason: 'tên riêng giữ nguyên');
       expect(postName(const Place(name: 'Bưu điện', address: 'Bưu điện Cửa Lò, Nghệ An')).contains('Bưu điện Bưu điện'), isFalse);
+    });
+  });
+
+  // ── rc.2 nhóm D — bỏ phần thừa ──────────────────────────────────────────────
+
+  Map<String, dynamic> dj({int leg = 1, required String status, List<String> roles = const ['drv_hn'], List<String> actions = const [],
+          Map? counterpart, List<Map> checkpoints = const [], String? packs, List<Map> documents = const [tokhai], String id = 'r1'}) =>
+      {
+        'request': {
+          'id': id, 'code': 'KV$leg-261225-00513', 'leg': leg, 'status': status, 'version': 4, 'meta': {},
+          'pickup': {'name': 'Kho tổng BTCOM', 'address': 'KCN Nam Cấm'},
+          'drop_point': leg == 2 ? {'name': 'Bưu điện', 'address': 'Bưu điện Cửa Lò, Nghệ An'} : {'name': 'Kho Sao Nghệ', 'address': 'Vinh'},
+          'total_weight': 13.56, if (packs != null) 'packs_total': packs,
+        },
+        'hub': {'code': 'SN', 'name': 'Sao Nghệ', 'partner': 'Sao Nghệ', 'station_name': 'Bến xe Nước Ngầm'},
+        'lines': [
+          {'id': 'l1', 'product_code': 'NRC36', 'product_name': 'Nước rửa chén 3,6kg', 'unit': 'can', 'qty': 200, 'lot': '0516B'},
+          {'id': 'l2', 'product_code': 'ST900', 'product_name': 'Sữa tắm 900ml', 'unit': 'chai', 'qty': 60, 'lot': '0707B'},
+        ],
+        'checkpoints': checkpoints,
+        'documents': documents,
+        'driver_actions': actions,
+        'roles': roles,
+        if (counterpart != null) 'counterpart': counterpart,
+      };
+
+  Future<void> openDetail(WidgetTester tester, Map<String, dynamic> d, {Size size = const Size(400, 1600)}) async {
+    server.detail = d;
+    final id = (d['request'] as Map)['id'] as String;
+    await openScreen(tester, () => JobDetailScreen(requestId: id), size: size);
+    await spin(tester);
+  }
+
+  Future<void> closeAll(WidgetTester tester) async {
+    stopTimers();
+    await tester.pumpWidget(const SizedBox());
+  }
+
+  group('rc.2 D1–D5 — chi tiết đơn', () {
+    testWidgets('D1, D2: không có thanh tiến độ, "Sau đó bạn làm…", "Tự cập nhật lúc…"; khung "Chưa tới lượt bạn" vẫn còn', (tester) async {
+      await openDetail(tester, dj(status: 'hn_accepted', actions: const []));
+      expect(find.byKey(const Key('waiting-card')), findsOneWidget);
+      expect(find.textContaining('Đang chờ'), findsWidgets, reason: 'vẫn biết đang chờ ai');
+      expect(find.byKey(const Key('progress')), findsNothing);
+      expect(find.textContaining('Sau đó bạn làm'), findsNothing);
+      expect(find.textContaining('Việc 1 trên'), findsNothing);
+      expect(find.byKey(const Key('auto-updated')), findsNothing);
+      expect(find.textContaining('Tự cập nhật lúc'), findsNothing);
+      await closeAll(tester);
+    });
+
+    testWidgets('D1: tới lượt mình — không có thẻ tiến độ, nút ở đáy ghi việc phải làm', (tester) async {
+      await openDetail(tester, dj(status: 'picked_up', actions: const ['request_handover']));
+      expect(find.byKey(const Key('progress')), findsNothing);
+      expect(find.descendant(of: submit(), matching: find.text('Tôi đã tới bến')), findsOneWidget);
+      await closeAll(tester);
+    });
+
+    testWidgets('D1: đã xong phần việc — khung "đã xong phần việc" giữ nguyên', (tester) async {
+      await openDetail(tester, dj(status: 'handed_over'));
+      expect(find.byKey(const Key('my-part-done')), findsOneWidget);
+      expect(find.text('Bạn đã xong phần việc của mình ở đơn này'), findsOneWidget);
+      await closeAll(tester);
+    });
+
+    testWidgets('D3: một dòng "13,56 kg · 2 mặt hàng" dưới tên hàng; bỏ hai ô và dòng tổng', (tester) async {
+      await openDetail(tester, dj(status: 'hn_accepted', actions: const []));
+      expect(tester.widget<Text>(find.byKey(const Key('size-line'))).data, '13,56 kg · 2 mặt hàng');
+      expect(find.text('Khối lượng'), findsNothing);
+      expect(find.text('Xem ở dưới'), findsNothing);
+      expect(find.textContaining('Tổng 2 mặt hàng'), findsNothing);
+      expect(find.text('Hàng trong đơn'), findsOneWidget);
+      await closeAll(tester);
+      await openDetail(tester, dj(leg: 2, status: 'shipped', roles: const ['drv_sn'], packs: '8', id: 'r2'));
+      expect(tester.widget<Text>(find.byKey(const Key('size-line'))).data, '13,56 kg · 2 mặt hàng · 8 kiện');
+      await closeAll(tester);
+    });
+
+    for (final c in [
+      ('tài xế XECA chưa lấy hàng', dj(status: 'hn_accepted'), ['Lấy hàng ở', 'Giao cho'], <String>[]),
+      ('tài xế XECA đã lấy hàng', dj(status: 'picked_up'), ['Giao cho'], ['Lấy hàng ở']),
+      ('tài xế đối tác chưa nhận ở bến', dj(status: 'scheduled', roles: const ['drv_sn']), ['Nhận hàng ở', 'Chở về'], <String>[]),
+      ('tài xế đối tác đã nhận ở bến', dj(status: 'in_transit', roles: const ['drv_sn']), ['Chở về'], ['Nhận hàng ở']),
+      ('chặng 2 chưa nhận hàng xuất kho', dj(leg: 2, status: 'assigned', roles: const ['drv_sn']), ['Lấy hàng ở', 'Giao cho'], <String>[]),
+      ('chặng 2 đã nhận hàng xuất kho', dj(leg: 2, status: 'shipped', roles: const ['drv_sn']), ['Giao cho'], ['Lấy hàng ở']),
+    ]) {
+      testWidgets('D4: ${c.$1} — nơi hiện: ${c.$3.join(', ')}; nút chỉ đường còn', (tester) async {
+        await openDetail(tester, c.$2);
+        for (final l in c.$3) {
+          expect(find.textContaining(l), findsWidgets, reason: l);
+        }
+        for (final l in c.$4) {
+          expect(find.textContaining(l), findsNothing, reason: l);
+        }
+        expect(find.text('Chỉ đường'), findsWidgets);
+        await closeAll(tester);
+      });
+    }
+
+    testWidgets('D4: băng "Người nhận tại bến đã thay đổi" vẫn hiện, cả khi đang chờ', (tester) async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(AppConfig.instance.ns('receiver_seen:r1'), DateTime.utc(2026, 12, 24).toIso8601String());
+      await openDetail(tester, dj(status: 'hn_accepted', counterpart: {
+        'name': 'Tài xế Sao Nghệ 2', 'phone': '0911000222', 'changed_at': DateTime.utc(2026, 12, 25, 3).toIso8601String(),
+      }));
+      expect(find.byKey(const Key('waiting-card')), findsOneWidget);
+      expect(find.text('Người nhận tại bến đã thay đổi'), findsOneWidget);
+      expect(find.text('Gọi người nhận'), findsOneWidget);
+      await closeAll(tester);
+    });
+
+    testWidgets('D5: ảnh đã chụp chỉ hiện khi đã xong phần việc', (tester) async {
+      final cps = [
+        {'step': 7, 'action': 'pick_up', 'actor': 'taixe.xeca', 'photos': [{'url': '/attachments/a.jpg', 'kind': 'goods'}]},
+      ];
+      await openDetail(tester, dj(status: 'picked_up', actions: const ['request_handover'], checkpoints: cps));
+      expect(find.textContaining('Ảnh đã chụp'), findsNothing);
+      await closeAll(tester);
+      await openDetail(tester, dj(status: 'handed_over', checkpoints: cps, id: 'r2'));
+      expect(find.textContaining('Ảnh đã chụp'), findsOneWidget);
+      await closeAll(tester);
+    });
+
+    testWidgets('mã đơn đầy đủ vẫn có ở chi tiết đơn', (tester) async {
+      await openDetail(tester, dj(status: 'hn_accepted'));
+      expect(find.textContaining('KV1-261225-'), findsWidgets);
+      await closeAll(tester);
+    });
+  });
+
+  group('rc.2 D6–D8 — Việc của tôi', () {
+    Map<String, dynamic> mj(String id, String code, String status, List<String> actions, {String? arrive}) => {
+          'id': id, 'code': code, 'leg': 1, 'status': status, 'pickup': {'name': 'Kho tổng BTCOM'}, 'drop_point': {'name': 'Kho Sao Nghệ'},
+          'hub': {'partner': 'Sao Nghệ'}, 'actions': actions, 'my_roles': ['drv_hn'], if (arrive != null) 'hn_arrive_time': arrive,
+          'main_product': 'Hàng $id', 'product_count': 1,
+        };
+
+    Future<void> openList(WidgetTester tester) async {
+      await container.read(sessionProvider.notifier).login(account, 'pw');
+      tester.view.physicalSize = const Size(400, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(UncontrolledProviderScope(container: container, child: const MaterialApp(home: JobsScreen())));
+      await spin(tester);
+    }
+
+    testWidgets('D6: nhiều việc mới gộp một băng; "Xem" mở việc cần lấy sớm nhất', (tester) async {
+      server.myJobs = [
+        mj('a', 'KV1-261225-00001', 'hn_assigned', ['accept_hn', 'decline_hn'], arrive: '2026-12-27T02:00:00Z'),
+        mj('b', 'KV1-261225-00002', 'hn_assigned', ['accept_hn', 'decline_hn'], arrive: '2026-12-26T02:00:00Z'),
+        mj('c', 'KV1-261225-00003', 'hn_assigned', ['accept_hn', 'decline_hn']),
+      ];
+      await openList(tester);
+      expect(find.byKey(const Key('new-jobs-count')), findsOneWidget, reason: 'một băng');
+      expect(find.text('3 việc mới chờ bạn nhận'), findsOneWidget);
+      expect(find.byKey(const Key('new-jobs-b')), findsOneWidget, reason: 'việc cần lấy sớm nhất');
+      server.detail = {...detailJson(status: 'hn_assigned', actions: const ['accept_hn', 'decline_hn']), 'roles': ['drv_hn']};
+      (server.detail!['request'] as Map)['id'] = 'b';
+      await tester.tap(find.text('Xem'));
+      await spin(tester);
+      expect(find.byType(AcceptScreen), findsOneWidget);
+      // Nhận xong việc "b": danh sách còn 2 việc mới, băng hiện việc còn lại.
+      server.myJobs = server.myJobs!.where((j) => j['id'] != 'b').toList();
+      await tester.pageBack();
+      await spin(tester);
+      expect(find.text('2 việc mới chờ bạn nhận'), findsOneWidget);
+      expect(find.byKey(const Key('new-jobs-a')), findsOneWidget);
+      await closeAll(tester);
+    });
+
+    testWidgets('D7: thẻ đơn chỉ hiện "Đơn 00513"; trùng 5 số cuối thì mã đầy đủ; tìm bằng mã đầy đủ vẫn ra', (tester) async {
+      server.myJobs = [
+        mj('a', 'KV1-261225-00513', 'hn_accepted', ['pick_up']),
+        mj('b', 'KV1-261224-00777', 'hn_accepted', ['pick_up']),
+        mj('c', 'KV1-261223-00777', 'hn_accepted', ['pick_up']),
+      ];
+      await openList(tester);
+      String codeOf(String id) => tester.widget<Text>(find.byKey(Key('card-code-$id'))).textSpan!.toPlainText();
+      expect(codeOf('a'), 'Đơn 00513');
+      expect(codeOf('b'), 'Đơn KV1-261224-00777');
+      expect(codeOf('c'), 'Đơn KV1-261223-00777');
+      final j = Job.fromJson(mj('a', 'KV1-261225-00513', 'hn_accepted', ['pick_up']));
+      expect(matchesSearch(j, summaryOf(j), 'KV1-261225-00513'), isTrue);
+      expect(matchesSearch(j, summaryOf(j), '00513'), isTrue);
+      await closeAll(tester);
+    });
+
+    testWidgets('D8: ô tìm chỉ hiện khi có từ 6 đơn', (tester) async {
+      server.myJobs = [for (var i = 1; i <= 5; i++) mj('j$i', 'KV1-261225-0000$i', 'hn_accepted', ['pick_up'])];
+      await openList(tester);
+      expect(find.byKey(const Key('job-search')), findsNothing);
+      await closeAll(tester);
+      server.myJobs = [for (var i = 1; i <= 6; i++) mj('j$i', 'KV1-261225-0000$i', 'hn_accepted', ['pick_up'])];
+      container.invalidate(jobsProvider);
+      await openList(tester);
+      expect(find.byKey(const Key('job-search')), findsOneWidget);
+      await closeAll(tester);
+    });
+
+    testWidgets('D8: máy một tài khoản chỉ còn biểu tượng tài khoản; hai tài khoản thì hiện tên tài khoản', (tester) async {
+      server.myJobs = const [];
+      await openList(tester);
+      expect(container.read(sessionProvider).accounts.length, 1);
+      expect(find.byType(AccountBadge), findsOneWidget);
+      expect(find.text(account), findsNothing, reason: 'không hiện tên tài khoản');
+      expect(find.byTooltip('Tài khoản'), findsOneWidget);
+      await closeAll(tester);
+    });
+  });
+
+  group('rc.2 D8 — máy hai tài khoản: các màn việc vẫn hiện tên tài khoản', () {
+    Future<void> twoAccounts() async {
+      await TokenStorage.upsertAccount(const SavedAccount(username: 'taixe.khac', name: 'Tài xế khác', driverTypes: ['3pl']));
+      await container.read(sessionProvider.notifier).login(account, 'pw');
+      expect(container.read(sessionProvider).accounts.length, 2);
+    }
+
+    Finder badgeText() => find.descendant(of: find.byType(AccountBadge), matching: find.byType(Text));
+    final screens = <String, Widget Function()>{
+      'màn đếm': () => CountScreen(step: 7, detail: b7()),
+      'màn Ghi hàng thiếu': () =>
+          ShortageScreen(product: productsOf(b7().lines).first, ref: const {'l1': 200, 'l2': 60}, action: 'report_pickup_diff'),
+      'màn Việc mới': () => AcceptScreen(detail: detail(status: 'hn_assigned', actions: const ['accept_hn', 'decline_hn'])),
+      'màn giao bưu điện': () => ActionFormScreen(spec: actionSpecs['deliver']!, detail: post()),
+    };
+    for (final e in screens.entries) {
+      testWidgets('${e.key} hiện tài khoản đang làm', (tester) async {
+        await twoAccounts();
+        await openScreen(tester, e.value, size: const Size(400, 1400));
+        expect(badgeText(), findsWidgets);
+        stopTimers();
+      });
+    }
+  });
+
+  group('rc.2 D9–D14 — các màn việc và phần chung', () {
+    testWidgets('D9: màn đếm không còn "Đã có tờ khai điện tử" và "Đếm xong thì làm tiếp"; thiếu tờ khai vẫn báo', (tester) async {
+      await openScreen(tester, () => CountScreen(step: 7, detail: b7()), size: const Size(400, 1400));
+      expect(find.text('Đếm xong thì làm tiếp'), findsNothing);
+      await countAll(tester);
+      expect(find.text('Đã có tờ khai điện tử'), findsNothing);
+      final noDoc = detail(status: 'hn_accepted', actions: const ['pick_up'], documents: const []);
+      expect(validateForm(actionSpecs['pick_up']!, noDoc, initialState(actionSpecs['pick_up']!, noDoc)),
+          contains('Kho tổng chưa xuất kho nên chưa có tờ khai — nhờ thủ kho xuất kho rồi mở lại màn này'));
+      stopTimers();
+    });
+
+    testWidgets('D10: giao bưu điện không còn câu nộp liên phiếu dưới nút; màn "Đã giao xong" còn câu này', (tester) async {
+      position = (lat: 18.97, lng: 105.6);
+      await openScreen(tester, () => ActionFormScreen(spec: actionSpecs['deliver']!, detail: post()), size: const Size(400, 1400));
+      expect(find.textContaining('liên phiếu giấy'), findsNothing);
+      expect(find.text('Bưu điện không ký phiếu (chụp phiếu chưa ký)'), findsOneWidget, reason: 'giữ ô "Bưu điện không ký phiếu"');
+      expect(find.byKey(const Key('btn-later')), findsOneWidget, reason: 'giữ dòng "chụp sau"');
+      await tester.pumpWidget(MaterialApp(home: DoneScreen(action: 'complete', detail: post())));
+      expect(find.text('Đã giao xong, hoàn tất đơn'), findsOneWidget);
+      expect(find.text('Mang liên phiếu giấy về nộp cho kho Sao Nghệ'), findsOneWidget);
+      stopTimers();
+    });
+
+    testWidgets('D11: màn đọc mã chỉ còn mã 6 số và một câu (tên đối tác theo đơn); nút gọi, chỉ đường còn', (tester) async {
+      final d = RequestDetail.fromJson({
+        ...detailJson(status: 'awaiting_handover', actions: const []),
+        'roles': ['drv_hn'],
+        'handover': {'code': '482913'},
+      });
+      server.detail = {...detailJson(status: 'awaiting_handover', actions: const []), 'roles': ['drv_hn'], 'handover': {'code': '482913'}};
+      await openScreen(tester, () => HandoverScreen(requestId: 'r1', initial: d, sentAt: DateTime.now()));
+      await spin(tester);
+      expect(find.byKey(const Key('handover-code')), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const Key('code-sentence'))).data,
+          'Đọc mã này cho tài xế Sao Nghệ. Họ gõ xong, màn này tự báo "Đã giao".');
+      expect(find.textContaining('Bạn đã báo tới bến lúc'), findsNothing);
+      expect(find.text('Hàng giao'), findsNothing);
+      expect(find.textContaining('Đang chờ tài xế'), findsNothing);
+      expect(find.textContaining('Họ đếm hàng'), findsNothing);
+      expect(find.text('Bạn không phải bấm gì thêm'), findsNothing);
+      expect(find.text('Chỉ đường'), findsOneWidget);
+      await closeAll(tester);
+    });
+
+    testWidgets('D12: hẹn giờ ẩn bộ đếm 0/50, vẫn giới hạn 50 ký tự', (tester) async {
+      await openScreen(tester, () => ActionFormScreen(spec: actionSpecs['schedule']!, detail: detail(status: 'confirmed', actions: const ['schedule'])),
+          size: const Size(400, 1400));
+      expect(find.text('0/50'), findsNothing);
+      await tester.enterText(find.byKey(const Key('bus-trip')), 'x' * 60);
+      await tester.pump();
+      expect(tester.widget<TextField>(find.byKey(const Key('bus-trip'))).controller?.text.length ?? 50, 50);
+      expect(find.textContaining('/50'), findsNothing);
+      stopTimers();
+    });
+
+    testWidgets('D13: mất mạng chỉ còn một dải trong màn; dải dưới chỉ hiện khi có việc chờ gửi', (tester) async {
+      NetMonitor.instance.failure(noConnection: true);
+      addTearDown(() => NetMonitor.instance.success(Duration.zero));
+      await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Column(children: [Expanded(child: SizedBox()), NetBanner()]))));
+      expect(find.textContaining('Mất mạng'), findsNothing, reason: 'không có việc chờ gửi: không hiện dải dưới');
+      await SyncQueue.instance.enqueue(QueueItem(
+          id: 'q1', account: account, requestId: 'r1', requestCode: 'KV1-THU-1', action: 'pick_up', title: 'Nhận hàng',
+          input: const {}, pendingPhotos: const [], ctx: const {}, createdAt: DateTime.now()));
+      await tester.pump();
+      expect(find.textContaining('Mất mạng'), findsOneWidget);
+      stopTimers();
+    });
+
+    testWidgets('D14: màn Tài khoản giữ số phiên bản; bản chính thức không hiện dòng "Máy chủ"', (tester) async {
+      // Cảnh báo gỡ lỗi cũ của ListTile trong thẻ (vệt bấm bị che) không thuộc phần thử này.
+      final prev = FlutterError.onError;
+      FlutterError.onError = (e) {
+        if (e.exceptionAsString().contains('ListTile background color')) return;
+        prev?.call(e);
+      };
+      await container.read(sessionProvider.notifier).login(account, 'pw');
+      await tester.pumpWidget(UncontrolledProviderScope(container: container, child: const MaterialApp(home: AccountScreen())));
+      await tester.pump();
+      expect(find.text('Phiên bản'), findsOneWidget);
+      expect(find.text('Máy chủ'), findsOneWidget, reason: 'bản thử vẫn hiện');
+      AppConfig.init(env: Environment.prod);
+      addTearDown(() => AppConfig.init(env: Environment.dev));
+      await tester.pumpWidget(UncontrolledProviderScope(container: container, child: const MaterialApp(home: AccountScreen(key: Key('prod')))));
+      await tester.pump();
+      expect(find.text('Phiên bản'), findsOneWidget);
+      expect(find.text('Máy chủ'), findsNothing);
+      FlutterError.onError = prev;
+      stopTimers();
     });
   });
 }

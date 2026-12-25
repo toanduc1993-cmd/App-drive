@@ -264,6 +264,50 @@ String dropName(Job j) => j.leg == 2 ? postName(j.drop) : j.drop.name;
   return (head: g.main!, rest: g.rest);
 }
 
+/// Dòng cỡ hàng dưới tên hàng ở chi tiết đơn (1.3.0+22): "13,56 kg · 2 mặt hàng", có số kiện thì thêm "· 8 kiện".
+String detailSizeLine(GoodsSummary g, int count) => [
+      if (g.weight != null) '${formatQty(g.weight)} kg',
+      '$count mặt hàng',
+      if (g.packs != null) '${g.packs} kiện',
+    ].join(' · ');
+
+/// Đã lấy hàng (1.3.0+22): chi tiết đơn chỉ còn hiện nơi giao. Tài xế XECA: đã nhận ở kho tổng; tài xế đối tác chặng 1: đã nhận
+/// tại bến; chặng 2: đã nhận hàng xuất kho.
+bool pickedUp(Job j) {
+  final s = j.status;
+  if (j.leg == 2) return !const ['waiting_confirm', 'confirmed', 'assigned'].contains(s);
+  if (j.iAmXeca && !j.iAmPartner) {
+    return !const ['waiting_confirm', 'confirmed', 'rejected', 'scheduled', 'hn_assigned', 'hn_accepted'].contains(s);
+  }
+  return const ['handed_over', 'in_transit', 'awaiting_stock_in', 'closed'].contains(s);
+}
+
+/// Mã đơn trên thẻ (1.3.0+22): "Đơn 00513"; [full] (hai đơn đang hiện trùng 5 số cuối) thì mã đầy đủ.
+String cardCode(Job j, {bool full = false}) => full ? 'Đơn ${j.code}' : 'Đơn ${splitCode(j.code).tail}';
+
+/// 5 số cuối bị trùng giữa các đơn đang hiện.
+Set<String> duplicateTails(Iterable<Job> jobs) {
+  final seen = <String>{}, dup = <String>{};
+  for (final j in {for (final j in jobs) j.id: j}.values) {
+    if (!seen.add(splitCode(j.code).tail)) dup.add(splitCode(j.code).tail);
+  }
+  return dup;
+}
+
+/// Việc mới cần lấy sớm nhất (băng "N việc mới chờ bạn nhận"): giờ phải có mặt ở bến, không có thì ngày lấy hàng.
+Job? earliestNew(List<Job> news) {
+  if (news.isEmpty) return null;
+  DateTime? at(Job j) => _t(j.hnArriveTime) ?? _t(j.pickupTime) ?? _t(j.requestedDate);
+  final sorted = [...news]..sort((a, b) {
+      final x = at(a), y = at(b);
+      if (x == null && y == null) return 0;
+      if (x == null) return 1;
+      if (y == null) return -1;
+      return x.compareTo(y);
+    });
+  return sorted.first;
+}
+
 /// Mã đơn tách phần đầu và 5 số cuối (in đậm).
 ({String head, String tail}) splitCode(String code) =>
     code.length <= 5 ? (head: '', tail: code) : (head: code.substring(0, code.length - 5), tail: code.substring(code.length - 5));
@@ -288,48 +332,6 @@ String foldVi(String s) {
     b.write(i < 0 ? ch : to[i]);
   }
   return b.toString();
-}
-
-// ── Việc của bạn bây giờ / sau đó ─────────────────────────────────────────────
-
-/// Các việc của tài xế này trong đơn, theo thứ tự.
-List<String> myTasks(Job j) {
-  final p = partnerName(j);
-  if (j.leg == 2) return const ['nhận hàng xuất kho', 'giao cho bưu điện'];
-  if (j.iAmXeca && !j.iAmPartner) return ['nhận hàng ở kho', 'giao cho xe $p ở bến'];
-  return ['hẹn giờ nhận ở bến', 'nhận hàng tại bến', 'chở về kho $p'];
-}
-
-/// Đang ở việc thứ mấy (0..n-1); n = đã xong hết phần mình.
-int myTaskIndex(Job j) {
-  final s = j.status;
-  if (j.leg == 2) {
-    if (const ['waiting_confirm', 'confirmed', 'assigned'].contains(s)) return 0;
-    if (const ['shipped', 'delivered'].contains(s)) return 1;
-    return 2;
-  }
-  if (j.iAmXeca && !j.iAmPartner) {
-    if (const ['waiting_confirm', 'confirmed', 'scheduled', 'hn_assigned', 'hn_accepted'].contains(s)) return 0;
-    if (const ['picked_up', 'awaiting_handover', 'handover_refused'].contains(s)) return 1;
-    return 2;
-  }
-  if (const ['waiting_confirm', 'confirmed'].contains(s)) return 0;
-  if (const ['scheduled', 'hn_assigned', 'hn_accepted', 'picked_up', 'awaiting_handover', 'handover_refused'].contains(s)) return 1;
-  if (const ['handed_over', 'in_transit'].contains(s)) return 2;
-  return 3;
-}
-
-/// "Việc 1 trên 2 của bạn: nhận hàng ở kho" + "Sau đó: giao cho xe Sao Nghệ ở bến".
-({String now, String? next, int index, int total}) progressOf(Job j) {
-  final tasks = myTasks(j);
-  final i = myTaskIndex(j);
-  if (i >= tasks.length) return (now: 'Bạn đã xong phần việc của mình ở đơn này', next: null, index: i, total: tasks.length);
-  return (
-    now: 'Việc ${i + 1} trên ${tasks.length} của bạn: ${tasks[i]}',
-    next: i + 1 < tasks.length ? 'Sau đó: ${tasks[i + 1]}' : null,
-    index: i,
-    total: tasks.length,
-  );
 }
 
 // ── Màn "Xong" ────────────────────────────────────────────────────────────────

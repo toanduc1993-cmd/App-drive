@@ -116,7 +116,7 @@ class _AcceptScreenState extends ConsumerState<AcceptScreen> {
     final t = cardTitle(j, g);
     final arrive = DateTime.tryParse(j.hnArriveTime ?? '')?.toLocal();
     return Scaffold(
-      appBar: AppBar(title: const BarTitle('Việc mới')),
+      appBar: AppBar(title: const BarTitle('Việc mới'), actions: const [Padding(padding: EdgeInsets.only(right: 8), child: Center(child: AccountBadge()))]),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
         const OfflineStrip(),
         FlowCard(
@@ -188,14 +188,11 @@ class _HandoverScreenState extends ConsumerState<HandoverScreen> with AutoReload
     final j = d.job;
     final p = partnerName(j);
     final code = d.handoverCode ?? widget.code ?? '';
-    final b8 = d.checkpoints.where((c) => c.step == 8).lastOrNull;
-    final at = DateTime.tryParse(b8?.time ?? '')?.toLocal() ?? widget.sentAt;
     final b9 = d.checkpoints.where((c) => c.step == 9 && c.action == 'receive_handover').lastOrNull;
     final handed = b9 != null || const ['handed_over', 'in_transit', 'awaiting_stock_in', 'closed'].contains(j.status);
     final pendingDiff = d.doc('bbcl', step: 9)?.status == 'pending';
     // Cùng mốc với danh sách và màn nhận việc: giờ tài xế XECA phải có mặt ở bến; thiếu thì lấy giờ xe Sao Nghệ nhận.
     final pick = DateTime.tryParse(j.hnArriveTime ?? j.pickupTime ?? '')?.toLocal();
-    final ps = productsOf(d.lines);
     return Scaffold(
       appBar: AppBar(
         title: BarTitle('Giao cho xe $p'),
@@ -211,49 +208,20 @@ class _HandoverScreenState extends ConsumerState<HandoverScreen> with AutoReload
           callLabel: 'Gọi người nhận tại bến',
           phone: stationPhone(d),
         ),
-        if (at != null) ...[
-          const SizedBox(height: 10),
-          Row(children: [
-            const Icon(Icons.check, color: AppColors.green),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text('Bạn đã báo tới bến lúc ${_hm.format(at)}',
-                  style: AppTheme.manrope(size: 16, weight: FontWeight.w800, color: const Color(0xFF16794A))),
-            ),
-          ]),
-        ],
-        const SizedBox(height: 10),
-        FlowCard(
-          child: Column(children: [
-            GoodsRow(name: 'Hàng giao', qty: j.totalWeight == null ? '' : '${formatQty(j.totalWeight)} kg', bold: true),
-            for (final pr in ps) GoodsRow(name: pr.name, qty: qtyUnit(pr.qty, pr.unit)),
-          ]),
-        ),
         const SizedBox(height: 12),
-        if (!handed) ...[
+        // 1.3.0+22: chỉ còn mã 6 số và một câu (giữ khối "Giao tại" vì có nút gọi người nhận và chỉ đường).
+        if (!handed)
           FlowCard(
+            key: const Key('code-card'),
             border: AppColors.brand,
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Đọc mã này cho tài xế $p', style: AppTheme.sora(size: 18)),
-              const SizedBox(height: 12),
               CodeBoxes(key: const Key('handover-code'), code: code),
-              const SizedBox(height: 10),
-              Text('Họ đếm hàng rồi gõ mã này vào máy của họ. Mã vẫn hiện khi mất mạng.', style: AppTheme.manrope(size: 15, color: AppColors.inkSoft)),
+              const SizedBox(height: 12),
+              Text('Đọc mã này cho tài xế $p. Họ gõ xong, màn này tự báo "Đã giao".', key: const Key('code-sentence'),
+                  style: AppTheme.sora(size: 17)),
             ]),
-          ),
-          const SizedBox(height: 12),
-          FlowCard(
-            color: AppColors.tintAmber,
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Icon(Icons.schedule, color: Color(0xFF8A5A00)),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text('Đang chờ tài xế $p gõ mã. Họ gõ xong, màn này tự báo "Đã giao".',
-                    style: AppTheme.manrope(size: 16, weight: FontWeight.w800, color: const Color(0xFF7A4A00))),
-              ),
-            ]),
-          ),
-        ] else
+          )
+        else
           FlowCard(
             key: const Key('handed-over'),
             color: AppColors.tintGreen,
@@ -270,7 +238,6 @@ class _HandoverScreenState extends ConsumerState<HandoverScreen> with AutoReload
       ]),
       bottomNavigationBar: BottomBar(
         label: handed && !pendingDiff ? 'Về danh sách việc' : (pendingDiff ? 'Xem biên bản chênh lệch' : 'Về danh sách việc'),
-        status: handed ? null : 'Bạn không phải bấm gì thêm',
         onPressed: pendingDiff
             ? () => Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => DiffConfirmScreen(detail: d)), result: true)
             : () => Navigator.of(context).popUntil((r) => r.isFirst),
@@ -367,7 +334,7 @@ class _DiffConfirmScreenState extends ConsumerState<DiffConfirmScreen> {
     }
     final photos = b9?.photos ?? const <Photo>[];
     return Scaffold(
-      appBar: AppBar(title: const BarTitle('Bên nhận đếm khác số')),
+      appBar: AppBar(title: const BarTitle('Bên nhận đếm khác số'), actions: const [Padding(padding: EdgeInsets.only(right: 8), child: Center(child: AccountBadge()))]),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
         const OfflineStrip(),
         Text('Tài xế $p đếm tại bến được ít hơn số bạn nhận ở kho. Hai bên đếm lại cùng nhau rồi mới xác nhận.',
