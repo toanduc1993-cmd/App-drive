@@ -50,8 +50,15 @@ Blocked? blockedOfMessage(String message) {
   if (m.startsWith('Đã báo không có hàng nào')) {
     return const Blocked('bạn đã báo kho là không có hàng nào của đơn.', 'không phải làm gì thêm — kho tổng sẽ huỷ đơn.');
   }
+  // ycbs03.4: người nhận tại bến = tài xế đối tác được gán; máy chủ chặn bước 6 khi hồ sơ tài xế đó chưa có số.
+  final noPhone = RegExp(r'^Tài xế (.+) chưa có số điện thoại — báo vận hành đối tác khai số').firstMatch(m);
+  if (noPhone != null) {
+    return Blocked('tài xế ${noPhone.group(1)} (người nhận tại bến) chưa có số điện thoại.',
+        'báo vận hành đối tác khai số cho tài xế đó, rồi bấm lại. $_keep');
+  }
+  // Máy chủ cũ (trước ycbs03.4) còn gửi câu này.
   if (m.startsWith('Chưa có người nhận tại bến')) {
-    return const Blocked('đối tác chưa nhập người nhận tại bến.', 'gọi điều phối XECA để nhắc đối tác nhập người nhận, rồi bấm lại.');
+    return const Blocked('chưa có số điện thoại người nhận tại bến.', 'báo vận hành đối tác khai số, rồi bấm lại. $_keep');
   }
   if (m.startsWith('Không có biên bản chênh lệch')) {
     return const Blocked('biên bản đã được xác nhận hoặc không còn.', 'quay về danh sách việc.', then: BlockedThen.toList);
@@ -146,6 +153,7 @@ const knownServerSentences = [
   'Lilog chưa báo xuất kho — chưa có số đã xuất để đối chiếu',
   'Đang chờ Lilog cập nhật số xuất kho sau khi báo thiếu — chờ thủ kho xử lý, XECA sẽ cấp tờ khai mới',
   'Đã báo không có hàng nào — chờ BTCOM huỷ đơn',
+  'Tài xế Demo · Tài xế đối tác chưa có số điện thoại — báo vận hành đối tác khai số.',
   'Chưa có người nhận tại bến (họ tên, số điện thoại) — báo vận hành đối tác nhập ở bước 3',
   'Không có biên bản chênh lệch tại bến chờ xác nhận',
   'Vận hành chưa in phiếu xuất kho',

@@ -908,6 +908,17 @@ void main() {
       }
     });
 
+    test('ycbs03.4: bước 6 bị chặn vì tài xế đối tác (người nhận tại bến) chưa có số — câu mới, không còn "đối tác chưa nhập người nhận"', () {
+      final b = blockedOfMessage('Tài xế Lê Văn Hoà chưa có số điện thoại — báo vận hành đối tác khai số.')!;
+      expect(b.why, 'tài xế Lê Văn Hoà (người nhận tại bến) chưa có số điện thoại.');
+      expect(b.todo, startsWith('báo vận hành đối tác khai số cho tài xế đó, rồi bấm lại.'));
+      expect(b.then, BlockedThen.stay);
+      // Máy chủ cũ (ycbs03.2) vẫn gửi câu cũ: cũng hiện theo cách nói mới.
+      final old = blockedOfMessage('Chưa có người nhận tại bến (họ tên, số điện thoại) — báo vận hành đối tác nhập ở bước 3')!;
+      expect('${old.why} ${old.todo}', isNot(contains('chưa nhập người nhận')));
+      expect(old.todo, startsWith('báo vận hành đối tác khai số'));
+    });
+
     test('từ chối vì vị trí ở bước 8, 11: hiện tại ô lý do (không tự tính khoảng cách)', () {
       final i = serverIssue('Vị trí cách điểm bàn giao tại bến 1834 m (> 500 m): phải ghi lý do');
       expect(i.field, F.reason);
