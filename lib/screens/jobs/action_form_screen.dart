@@ -745,7 +745,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> with Widget
           child: Text.rich(TextSpan(children: [
             TextSpan(text: 'Bấm từ chối thì hàng ở lại với tài xế XECA. ', style: AppTheme.manrope(size: 16, weight: FontWeight.w800, color: const Color(0xFFB42318))),
             TextSpan(
-                text: 'Điều phối sẽ gọi cho hai bên để xử lý. Chỉ thiếu vài món thì quay lại chọn "Thiếu hoặc lệch".',
+                text: 'Điều phối sẽ gọi cho hai bên để xử lý. Chỉ thiếu vài món thì bấm "Quay lại nhận hàng" và ghi phần thiếu ở mặt hàng đó.',
                 style: AppTheme.manrope(size: 16, color: const Color(0xFFB42318))),
           ])),
         ),
@@ -791,12 +791,12 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> with Widget
         out.addAll(_scheduleSections());
       case 'pick_up':
         out.addAll(_choiceSection('Hàng có đủ không?'));
-        out.addAll(_photoSection('goods', 'Chụp ảnh hàng trên xe', 'Chụp ảnh hàng'));
+        out.addAll(_photoSection('goods', 'Chụp ảnh hàng trên xe', photoButton(spec.name, 'goods')));
       case 'report_pickup_diff':
         out.addAll(_shortageLines());
       case 'receive_handover':
         out.addAll(_choiceSection('Hàng có đủ không?'));
-        out.addAll(_photoSection('goods', 'Chụp ảnh hàng', 'Chụp ảnh hàng'));
+        out.addAll(_photoSection('goods', 'Chụp ảnh hàng', photoButton(spec.name, 'goods')));
         out.add(_step('Gõ mã 6 số tài xế XECA đọc'));
         out.add(_marked(F.handoverCode, CodeInput(
           error: _err(F.handoverCode) != null,
@@ -818,7 +818,9 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> with Widget
           },
         ), border: false));
         // B7: ảnh phiếu và ảnh hàng của bước 19 trên cùng màn (giao được hàng). "Bên nhận không ký" giữ nghĩa cũ (no_signature).
-        if (_combo) out.addAll(_photoSection('receipt', 'Chụp 3 liên phiếu đã ký', 'Chụp phiếu đã ký', doneLabel: 'Đã chụp phiếu đã ký'));
+        if (_combo) {
+          out.addAll(_photoSection('receipt', 'Chụp 3 liên phiếu đã ký', photoButton(spec.name, 'receipt'), doneLabel: 'Đã chụp phiếu đã ký'));
+        }
         out.add(CheckboxListTile(
           key: const Key('no-signature'),
           contentPadding: EdgeInsets.zero,
@@ -838,17 +840,17 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> with Widget
                   style: AppTheme.manrope(size: 16, weight: FontWeight.w800, color: AppColors.brand)),
             ),
           ));
-          out.addAll(_photoSection('goods', 'Chụp hàng tại bưu điện', 'Chụp ảnh hàng'));
+          out.addAll(_photoSection('goods', 'Chụp hàng tại bưu điện', photoButton(spec.name, 'goods')));
         }
       case 'complete':
-        out.addAll(_photoSection('receipt', 'Chụp 3 liên phiếu đã ký', 'Chụp phiếu đã ký', doneLabel: 'Đã chụp phiếu đã ký'));
-        out.addAll(_photoSection('goods', 'Chụp hàng tại bưu điện', 'Chụp ảnh hàng'));
+        out.addAll(_photoSection('receipt', 'Chụp 3 liên phiếu đã ký', photoButton(spec.name, 'receipt'), doneLabel: 'Đã chụp phiếu đã ký'));
+        out.addAll(_photoSection('goods', 'Chụp hàng tại bưu điện', photoButton(spec.name, 'goods')));
       case 'refuse_handover':
         out.addAll(_reasonSection('Vì sao không nhận?'));
-        out.addAll(_photoSection('damage', 'Chụp ảnh chỗ hỏng', 'Chụp ảnh hư hỏng'));
+        out.addAll(_photoSection('damage', 'Chụp ảnh chỗ hỏng', photoButton(spec.name, 'damage')));
       case 'delivery_failed':
         out.addAll(_reasonSection('Vì sao không giao được?'));
-        out.addAll(_photoSection('other', 'Chụp ảnh tại bưu điện', 'Chụp ảnh tại chỗ'));
+        out.addAll(_photoSection('other', 'Chụp ảnh tại bưu điện', photoButton(spec.name, 'other')));
       case 'decline_hn':
         out.addAll(_reasonSection('Vì sao không nhận được việc này?'));
       case 'request_handover' || 'request_stock_in':
@@ -856,7 +858,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> with Widget
       default:
         if (spec.reason != Need.none) out.addAll(_reasonSection('Lý do'));
         for (final k in spec.requiredPhotoKinds) {
-          out.addAll(_photoSection(k, photoKindLabel[k] ?? 'Ảnh', 'Chụp ${(photoKindLabel[k] ?? 'ảnh').toLowerCase()}'));
+          out.addAll(_photoSection(k, photoKindLabel[k] ?? 'Ảnh', photoButton(spec.name, k)));
         }
     }
     return out;
@@ -908,7 +910,6 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> with Widget
   // Đủ / thiếu
   List<Widget> _choiceSection(String title) {
     final post = spec.name == 'deliver';
-    final g = summaryOf(d.job, cached: d);
     final okSub = _s.goodsChoice == 'ok'
         ? 'Bạn xác nhận: ${productsOf(d.lines).map((p) => qtyUnit(_refOf(p), p.unit)).join(', ')}'
         : (post ? 'Bưu điện đã đếm và nhận hết' : 'Nhận đủ cả ${productsOf(d.lines).length} mặt hàng');
@@ -920,7 +921,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> with Widget
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           ChoiceTile(
             key: const Key('btn-all-ok'),
-            title: post ? (g.packs == null ? 'Nhận đủ' : 'Nhận đủ ${g.packs} kiện') : 'Đủ hàng, đúng số',
+            title: choiceLabels(spec, d).ok,
             subtitle: okSub,
             icon: Icons.check_circle_outline,
             iconColor: AppColors.green,
@@ -931,7 +932,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> with Widget
           const SizedBox(height: 10),
           ChoiceTile(
             key: const Key('btn-has-diff'),
-            title: post ? 'Nhận thiếu' : (spec.name == 'receive_handover' ? 'Thiếu hoặc lệch' : 'Thiếu hàng'),
+            title: choiceLabels(spec, d).short,
             subtitle: post
                 ? 'Ghi số bưu điện nhận, lý do và chụp ảnh'
                 : (spec.name == 'receive_handover' ? 'Ghi số bạn đếm được, lý do và chụp ảnh' : 'Báo cho kho biết mặt hàng nào thiếu'),
@@ -953,7 +954,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> with Widget
           _marked(
             F.photo('damage'),
             PhotoSlot(
-              label: 'Chụp ảnh chỗ thiếu',
+              label: photoButton(spec.name, 'damage'),
               count: _s.photos.where((p) => p.kind == 'damage').length,
               doneLabel: 'Đã chụp ảnh chỗ thiếu',
               error: _err(F.photo('damage')) != null,
@@ -1080,7 +1081,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> with Widget
               const SizedBox(height: 12),
               PhotoSlot(
                 key: Key('line-photo-${l.id}'),
-                label: 'Chụp ảnh chỗ thiếu',
+                label: photoButton(spec.name, 'damage'),
                 doneLabel: 'Đã chụp ảnh chỗ thiếu',
                 count: lp.length,
                 error: _err(F.photos) != null && _s.photos.isEmpty,
@@ -1194,7 +1195,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> with Widget
           _recheck(F.busTrip);
         },
       ), border: false),
-      Text('Chốt xong, tài xế XECA và kho tổng thấy giờ này để chuẩn bị hàng. Đổi giờ sau vẫn được.',
+      Text('Chốt xong, tài xế XECA và kho tổng thấy giờ này để chuẩn bị hàng. Cần đổi giờ thì gọi điều phối.',
           style: AppTheme.manrope(size: 15, color: AppColors.inkSoft)),
     ];
   }

@@ -547,6 +547,9 @@ class _ProgressCard extends StatelessWidget {
       );
 }
 
+/// Chữ trên nút "Đủ" của một mặt hàng ("Đủ 200") — câu ở màn Ghi hàng thiếu gọi đúng chữ này.
+String okButton(Product p, Map<String, num> ref) => 'Đủ ${formatQty(p.lots.fold<num>(0, (a, l) => a + (ref[l.id] ?? l.qty)))}';
+
 class _TodoCard extends StatelessWidget {
   const _TodoCard({required this.p, required this.onOk, required this.onShort});
   final ProductCount p;
@@ -723,7 +726,7 @@ class _ShortageScreenState extends State<ShortageScreen> {
       }
     }
     if (!out.containsKey('qty') && !p.lots.any((l) => _counted[l.id]! < _r(l))) {
-      out['qty'] = 'Số đếm được đang bằng số phải nhận — sửa số ở lô thiếu, hoặc quay lại bấm "Đủ"';
+      out['qty'] = 'Số đếm được đang bằng số phải nhận — sửa số ở lô thiếu; nếu đủ hàng thì quay lại bấm "${okButton(p, widget.ref)}"';
     }
     if (_chip == null) out['reason'] = 'Chưa chọn lý do — bấm một lý do ở trên';
     if (_photos.isEmpty) out['photo'] = 'Chưa có ảnh chỗ thiếu. Bấm nút trên để chụp.';

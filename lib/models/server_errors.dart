@@ -45,7 +45,7 @@ Blocked? blockedOfMessage(String message) {
     return const Blocked('kho tổng chưa xuất hàng xong.', 'chờ kho. $_keep');
   }
   if (m.startsWith('Đang chờ Lilog cập nhật số xuất kho')) {
-    return const Blocked('kho đang sửa lại phiếu sau khi bạn báo thiếu.', 'chờ kho sửa xong, điện thoại sẽ báo; khi đó bấm lại "Xác nhận đã nhận hàng".');
+    return const Blocked('kho đang sửa lại phiếu sau khi bạn báo thiếu.', 'chờ kho sửa xong, điện thoại sẽ báo; khi đó bấm lại "Xác nhận đã nhận đủ hàng".');
   }
   if (m.startsWith('Đã báo không có hàng nào')) {
     return const Blocked('bạn đã báo kho là không có hàng nào của đơn.', 'không phải làm gì thêm — kho tổng sẽ huỷ đơn.');
@@ -126,13 +126,13 @@ FormIssue serverIssueFor(String message, RequestDetail? d) {
     case 'Chuyến xe tối đa 50 ký tự':
       return const FormIssue(F.busTrip, 'Tên chuyến xe dài quá — rút gọn còn tối đa 50 chữ');
     case 'Không có dòng nào lệch số đã xuất':
-      return const FormIssue(F.diff, 'Chưa có mặt hàng nào thiếu — sửa số ở mặt hàng bị thiếu, đủ hàng thì quay lại chọn "Đủ hàng, đúng số"');
+      return const FormIssue(F.diff, 'Chưa có mặt hàng nào thiếu — đếm lại; mặt hàng nào đủ thì bấm "Đủ" ở mặt hàng đó');
     case 'Cần toạ độ tại bưu điện':
       return const FormIssue(null, 'Máy chưa lấy được vị trí — bật Định vị trên điện thoại rồi bấm lại nút');
   }
   if (m.startsWith('Phải nhập mã bàn giao')) return const FormIssue(F.handoverCode, 'Chưa gõ mã — nhờ tài xế XECA đọc mã 6 số');
   if (m.startsWith('Số thực nhận khác số đã xuất')) {
-    return const FormIssue(F.diff, 'Số đếm được khác số kho xuất — chọn "Thiếu hàng" để báo cho kho');
+    return const FormIssue(F.diff, 'Số đếm được khác số kho xuất — bấm "Thiếu" ở mặt hàng bị thiếu để báo cho kho');
   }
   // Bước 8, 11: máy chủ từ chối vì vị trí → hiện tại ô lý do (đợt B không tự tính khoảng cách).
   final far = RegExp(r'^Vị trí cách (.+) (\d+) m \(> (\d+) m\): phải ghi lý do$').firstMatch(m);

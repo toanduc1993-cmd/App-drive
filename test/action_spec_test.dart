@@ -36,7 +36,7 @@ void main() {
       expect(s.lines['l1']!.qty, 40);
       expect(s.lines['l2']!.qty, 10);
       final errors = validateForm(spec, d, s);
-      expect(errors, containsAll(['Chưa chụp ảnh hàng — bấm "Ảnh hàng" để chụp', 'Kho tổng chưa xuất kho nên chưa có tờ khai — nhờ thủ kho xuất kho rồi mở lại màn này']));
+      expect(errors, containsAll(['Chưa chụp ảnh hàng — bấm "Chụp ảnh hàng" để chụp', 'Kho tổng chưa xuất kho nên chưa có tờ khai — nhờ thủ kho xuất kho rồi mở lại màn này']));
       expect(errors.any((e) => e.contains('Ảnh tờ khai')), isFalse);
       expect(errors.any((e) => e.contains('thủ kho in')), isFalse);
       expect(errors.any((e) => e.contains('thủ kho BTCOM xác nhận')), isFalse);
@@ -57,7 +57,7 @@ void main() {
       final s = initialState(spec, d)
         ..lines['l2']!.qty = 9
         ..photos.addAll(const [Photo('/a.jpg', 'goods'), Photo('/b.jpg', 'tokhai')]);
-      expect(validateForm(spec, d, s), contains('Số nhận khác số kho xuất — bấm "Báo thiếu hàng cho kho"'));
+      expect(validateForm(spec, d, s), contains('Số nhận khác số kho xuất — bấm "Thiếu hàng" để báo cho kho'));
     });
 
     test('pick_up hợp lệ dựng đúng input gửi server (không confirm_method / confirm_by)', () {
@@ -77,7 +77,7 @@ void main() {
       final s = initialState(spec, d);
       expect(validateForm(spec, d, s), containsAll([
         'Chưa có dòng nào thiếu — sửa số ở dòng bị thiếu; nếu đủ hàng thì quay lại và bấm "Xác nhận đã nhận hàng"',
-        'Chưa chụp ảnh — bấm "Ảnh hàng hỏng / thiếu" để chụp ít nhất 1 tấm',
+        'Chưa chụp ảnh — bấm "Chụp ảnh chỗ thiếu" để chụp ít nhất 1 tấm',
       ]));
       s.lines['l1']!.qty = 38;
       expect(validateForm(spec, d, s), contains('Dòng Gạo: nhận 38, kho xuất 40 — chọn lý do thiếu'));
@@ -115,7 +115,7 @@ void main() {
       final s = initialState(spec, d);
       expect(validateForm(spec, d, s), containsAll([
         'Chưa chọn lý do — bấm một lý do ở trên',
-        'Chưa chụp ảnh hiện trường — bấm "Ảnh hiện trường" để chụp',
+        'Chưa chụp ảnh tại chỗ — bấm "Chụp ảnh tại chỗ" để chụp',
         'Máy chưa lấy được vị trí — bật Định vị trên điện thoại rồi bấm lại nút',
       ]));
     });
@@ -169,7 +169,7 @@ void main() {
       s.lines['l1']!
         ..qty = 39
         ..reason = 'Móp';
-      expect(validateForm(spec, d, s), contains('Có dòng thiếu / lệch — bấm "Ảnh hàng hỏng / thiếu" để chụp ít nhất 1 tấm'));
+      expect(validateForm(spec, d, s), contains('Có dòng thiếu / lệch — bấm "Chụp ảnh chỗ thiếu" để chụp ít nhất 1 tấm'));
       s.handoverCode = '12a';
       expect(validateForm(spec, d, s), contains('Mã bàn giao phải đủ 6 số — hỏi lại tài xế XECA'));
     });
@@ -207,7 +207,7 @@ void main() {
       final spec = actionSpecs['schedule']!;
       final d = detail();
       final s = initialState(spec, d);
-      expect(validateForm(spec, d, s), ['Chưa chọn ngày giờ nhận hàng — bấm dòng "Chọn ngày giờ nhận tại bến"']);
+      expect(validateForm(spec, d, s), ['Chưa chọn giờ nhận hàng — bấm một giờ ở mục "Lúc mấy giờ?"']);
       s.pickupTime = DateTime.now().add(const Duration(minutes: 1));
       expect(validateForm(spec, d, s), isEmpty);
       s.pickupTime = DateTime.now().subtract(const Duration(days: 2));
@@ -238,7 +238,7 @@ void main() {
       final spec = actionSpecs['complete']!;
       final d = detail();
       final s = initialState(spec, d)..photos.add(const Photo('/x', 'goods'));
-      expect(validateForm(spec, d, s), ['Chưa chụp ảnh phiếu có chữ ký — bấm "Ảnh phiếu có chữ ký" để chụp']);
+      expect(validateForm(spec, d, s), ['Chưa chụp ảnh phiếu đã ký — bấm "Chụp phiếu đã ký" để chụp']);
     });
   });
 }

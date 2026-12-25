@@ -240,11 +240,15 @@ String communeOf(String? address) =>
 
 /// Tên bưu điện (1.3.0+21): trên chính thức mọi điểm giao chặng 2 đều tên "Bưu điện" — tên trống hoặc đúng bằng "Bưu điện" thì
 /// ghép xã lấy từ địa chỉ ("Bưu điện Xã Vạn An"); không tách được xã thì ghép cả địa chỉ. Tên đã đầy đủ thì giữ nguyên.
+/// Địa chỉ đã bắt đầu bằng "Bưu điện …" thì dùng luôn phần đầu đó (1.3.0+22, cùng quy tắc máy chủ ycbs03.4-rc.2).
 String postName(Place p) {
   final name = p.name.trim();
   final generic = name.isEmpty || name == '—' || name.toLowerCase() == 'bưu điện';
   if (!generic) return name;
   final addr = (p.address ?? '').trim();
+  // 1.3.0+22: địa chỉ đã bắt đầu bằng "Bưu điện …" thì dùng luôn phần đó làm tên ("Bưu điện Cửa Lò"), không lặp "Bưu điện Bưu điện".
+  final head = addr.split(',').first.trim();
+  if (head.toLowerCase().startsWith('bưu điện') && head.length > 'bưu điện'.length) return head;
   final c = communeOf(addr);
   final where = c.isNotEmpty ? c : addr;
   return where.isEmpty ? 'Bưu điện' : 'Bưu điện $where';

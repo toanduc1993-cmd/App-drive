@@ -121,6 +121,29 @@ const actionSpecs = <String, ActionSpec>{
       allowPhotos: true, requiredPhotoKinds: ['receipt', 'goods']),
 };
 
+/// Chữ trên nút chụp của màn nhập theo thao tác và loại ảnh (1.3.0+22) — câu lỗi gọi đúng tên nút đang có trên màn.
+String photoButton(String action, String kind) => switch (kind) {
+      'goods' => 'Chụp ảnh hàng',
+      'receipt' => 'Chụp phiếu đã ký',
+      'damage' => action == 'refuse_handover' ? 'Chụp ảnh hư hỏng' : 'Chụp ảnh chỗ thiếu',
+      'other' => 'Chụp ảnh tại chỗ',
+      _ => 'Chụp ${(photoKindLabel[kind] ?? 'ảnh').toLowerCase()}',
+    };
+
+/// Tên ảnh trong câu lỗi ("Chưa chụp ảnh tại chỗ").
+String _photoNoun(String action, String kind) => switch (kind) {
+      'goods' => 'ảnh hàng',
+      'receipt' => 'ảnh phiếu đã ký',
+      'damage' => action == 'refuse_handover' ? 'ảnh chỗ hỏng' : 'ảnh chỗ thiếu',
+      'other' => 'ảnh tại chỗ',
+      _ => (photoKindLabel[kind] ?? 'ảnh').toLowerCase(),
+    };
+
+/// Hai lựa chọn "đủ / thiếu" ở đầu màn nhập (chữ trên nút) — câu lỗi dùng đúng chữ này.
+({String ok, String short}) choiceLabels(ActionSpec spec, RequestDetail d) => spec.name == 'deliver'
+    ? (ok: d.job.packsTotal == null ? 'Nhận đủ' : 'Nhận đủ ${d.job.packsTotal} kiện', short: 'Nhận thiếu')
+    : (ok: 'Đủ hàng, đúng số', short: spec.name == 'receive_handover' ? 'Thiếu hoặc lệch' : 'Thiếu hàng');
+
 const photoKindLabel = {
   'goods': 'Ảnh hàng', 'receipt': 'Ảnh phiếu có chữ ký', 'tokhai': 'Ảnh tờ khai (nếu có bản giấy)', 'damage': 'Ảnh hàng hỏng / thiếu',
   'other': 'Ảnh hiện trường',
@@ -293,13 +316,14 @@ List<FormIssue> checkForm(ActionSpec spec, RequestDetail d, ActionFormState s) {
   }
   if (spec.pickupTime && s.pickupTime == null) {
     // 20/12/2026 (anh Toàn): bỏ "giờ nhận sau hiện tại ít nhất 4 giờ" — chỉ bắt buộc chọn ngày giờ.
-    add(F.pickupTime, 'Chưa chọn ngày giờ nhận hàng — bấm dòng "Chọn ngày giờ nhận tại bến"');
+    add(F.pickupTime, 'Chưa chọn giờ nhận hàng — bấm một giờ ở mục "Lúc mấy giờ?"');
   }
+  final choice = choiceLabels(spec, d);
   if (spec.quickAll && s.goodsChoice == null) {
-    add(F.choice, 'Chưa chọn — bấm "${spec.name == 'deliver' ? 'Nhận đủ' : 'Đủ hàng, đúng số'}" hoặc "${spec.name == 'deliver' ? 'Nhận thiếu' : 'Thiếu hàng'}"');
+    add(F.choice, 'Chưa chọn — bấm "${choice.ok}" hoặc "${choice.short}"');
   }
   if (spec.quickAll && s.goodsChoice == 'short' && !spec.noDiff && !hasDiff(spec, d, s)) {
-    add(F.diff, 'Chưa sửa số ở mặt hàng thiếu — sửa số, hoặc chọn "Đủ hàng, đúng số"');
+    add(F.diff, 'Chưa sửa số ở mặt hàng thiếu — sửa số, hoặc chọn "${choice.ok}"');
   }
   if (spec.lineMode == LineMode.editable) {
     for (final l in d.lines) {
@@ -319,7 +343,7 @@ List<FormIssue> checkForm(ActionSpec spec, RequestDetail d, ActionFormState s) {
   }
   if (spec.noDiff && hasDiff(spec, d, s)) {
     add(F.diff, d.driverActions.contains('report_pickup_diff')
-        ? 'Số nhận khác số kho xuất — bấm "Báo thiếu hàng cho kho"'
+        ? 'Số nhận khác số kho xuất — bấm "${choice.short}" để báo cho kho'
         : 'Số nhận khác số kho xuất — gọi vận hành XECA để được hướng dẫn');
   }
   if (spec.requireDiff && !hasDiff(spec, d, s)) {
@@ -344,13 +368,14 @@ List<FormIssue> checkForm(ActionSpec spec, RequestDetail d, ActionFormState s) {
   if (s.photos.length > 10) add(F.photos, 'Đang có ${s.photos.length} ảnh, chỉ được 10 — bấm dấu × trên ảnh để xoá bớt');
   for (final kind in spec.requiredPhotoKinds) {
     if (!s.photos.any((p) => p.kind == kind)) {
-      final label = photoKindLabel[kind] ?? 'Ảnh';
-      add(F.photo(kind), 'Chưa chụp ${label[0].toLowerCase()}${label.substring(1)} — bấm "$label" để chụp');
+      add(F.photo(kind), 'Chưa chụp ${_photoNoun(spec.name, kind)} — bấm "${photoButton(spec.name, kind)}" để chụp');
     }
   }
-  if (spec.requirePhoto && s.photos.isEmpty) add(F.photos, 'Chưa chụp ảnh — bấm "${photoKindLabel['damage']}" để chụp ít nhất 1 tấm');
+  if (spec.requirePhoto && s.photos.isEmpty) {
+    add(F.photos, 'Chưa chụp ảnh — bấm "${photoButton(spec.name, 'damage')}" để chụp ít nhất 1 tấm');
+  }
   if (spec.photoOnDiff && hasDiff(spec, d, s) && s.photos.isEmpty) {
-    add(F.photo('damage'), 'Có dòng thiếu / lệch — bấm "${photoKindLabel['damage']}" để chụp ít nhất 1 tấm');
+    add(F.photo('damage'), 'Có dòng thiếu / lệch — bấm "${photoButton(spec.name, 'damage')}" để chụp ít nhất 1 tấm');
   }
   if (spec.gps == Need.required && (s.lat == null || s.lng == null)) {
     add(F.gps, 'Máy chưa lấy được vị trí — bật Định vị trên điện thoại rồi bấm lại nút');

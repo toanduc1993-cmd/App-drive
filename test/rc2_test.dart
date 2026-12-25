@@ -32,6 +32,8 @@ import 'package:xeca_driver/app.dart' show appShell;
 import 'package:xeca_driver/screens/jobs/jobs_screen.dart';
 import 'package:xeca_driver/screens/jobs/job_detail_screen.dart';
 import 'package:xeca_driver/services/screen_lock.dart';
+import 'package:xeca_driver/models/server_errors.dart';
+import 'package:xeca_driver/models/reasons.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -816,6 +818,187 @@ void main() {
       tester.view.devicePixelRatio = 2;
       await lockPortraitOnPhone();
       expect(calls, isEmpty);
+    });
+  });
+
+  // ── rc.2 nhóm C — câu chữ ───────────────────────────────────────────────────
+
+  /// Mọi chữ đang hiện trên màn (cả khung báo đang mở).
+  List<String> visibleTexts(WidgetTester tester) => [
+        for (final w in tester.widgetList<Text>(find.byType(Text, skipOffstage: false))) w.data ?? w.textSpan?.toPlainText() ?? '',
+      ];
+
+  /// Câu lỗi / gợi ý nhắc tên nút ("bấm "…"", "chọn "…"") thì nút / mục đó phải đang có trên màn. Câu nói "quay lại bấm …" nhắc nút
+  /// của màn trước — kiểm riêng.
+  int expectButtonNamesOnScreen(WidgetTester tester, String where) {
+    final texts = visibleTexts(tester);
+    var checked = 0;
+    for (final src in texts) {
+      for (final m in RegExp(r'(bấm|chọn|nút)( lại| một giờ ở mục| dòng)? "([^"]+)"', caseSensitive: false).allMatches(src)) {
+        final before = src.substring(0, m.start).toLowerCase();
+        if (before.endsWith('quay lại ') || before.endsWith('quay lại và ')) continue;
+        final name = m[3]!;
+        checked++;
+        final ok = texts.any((x) => x != src && (x == name || x.startsWith('$name ') || RegExp(r'^\d+\. ').hasMatch(x) && x.endsWith('. $name')));
+        expect(ok, isTrue, reason: '$where: câu "$src" nhắc "$name" nhưng màn không có nút / mục này');
+      }
+    }
+    return checked;
+  }
+
+  group('rc.2 C1 — câu ở màn hẹn giờ', () {
+    testWidgets('"Cần đổi giờ thì gọi điều phối."; bỏ câu "Đổi giờ sau vẫn được"', (tester) async {
+      await openScreen(tester, () => ActionFormScreen(spec: actionSpecs['schedule']!, detail: detail(status: 'confirmed', actions: const ['schedule'])),
+          size: const Size(400, 1400));
+      expect(find.textContaining('Cần đổi giờ thì gọi điều phối.'), findsOneWidget);
+      expect(find.textContaining('Đổi giờ sau vẫn được'), findsNothing);
+      stopTimers();
+    });
+  });
+
+  group('rc.2 C2 — tên nút trong câu lỗi, câu gợi ý trùng nút đang có trên màn', () {
+    Future<void> press(WidgetTester tester) async {
+      await tester.ensureVisible(submit());
+      await tester.pumpAndSettle();
+      await tester.tap(submit());
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('hẹn giờ: chưa chọn giờ → "bấm một giờ ở mục "Lúc mấy giờ?""', (tester) async {
+      await openScreen(tester, () => ActionFormScreen(spec: actionSpecs['schedule']!, detail: detail(status: 'confirmed', actions: const ['schedule'])),
+          size: const Size(400, 1400));
+      await press(tester);
+      expect(find.textContaining('Chọn ngày giờ nhận tại bến'), findsNothing);
+      expect(expectButtonNamesOnScreen(tester, 'hẹn giờ'), greaterThan(0));
+      stopTimers();
+    });
+
+    testWidgets('giao bưu điện: chưa chọn, chọn thiếu chưa sửa số, sửa số chưa chụp — mọi câu gọi đúng tên nút', (tester) async {
+      position = (lat: 18.97, lng: 105.6);
+      await openScreen(tester, () => ActionFormScreen(spec: actionSpecs['deliver']!, detail: post()), size: const Size(400, 1600));
+      await press(tester);
+      var n = expectButtonNamesOnScreen(tester, 'giao bưu điện (chưa chọn)');
+      await tester.tap(find.byKey(const Key('btn-has-diff')));
+      await tester.pumpAndSettle();
+      await press(tester);
+      n += expectButtonNamesOnScreen(tester, 'giao bưu điện (chọn thiếu)');
+      await tester.enterText(find.byKey(const Key('qty-p1')), '50');
+      await tester.pumpAndSettle();
+      await press(tester);
+      n += expectButtonNamesOnScreen(tester, 'giao bưu điện (sửa số)');
+      await tester.ensureVisible(find.byKey(const Key('btn-all-ok')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('btn-all-ok')));
+      await tester.pumpAndSettle();
+      await press(tester);
+      n += expectButtonNamesOnScreen(tester, 'giao bưu điện (nhận đủ)');
+      expect(n, greaterThanOrEqualTo(4));
+      stopTimers();
+    });
+
+    testWidgets('giao bưu điện có số kiện: câu "Chưa chọn" ghi đúng "Nhận đủ 8 kiện"', (tester) async {
+      position = (lat: 18.97, lng: 105.6);
+      final j = post();
+      final d = RequestDetail.fromJson({
+        'request': {'id': 'r3', 'code': 'KV2-THU-3', 'leg': 2, 'status': 'shipped', 'version': 6, 'meta': {}, 'packs_total': '8'},
+        'hub': {'code': 'SN', 'name': 'Sao Nghệ', 'partner': 'Sao Nghệ'},
+        'lines': [{'id': 'p1', 'product_code': 'NRC36', 'product_name': 'Nước rửa chén 3,6kg', 'unit': 'can', 'qty': 60}],
+        'checkpoints': [{'step': 17, 'action': 'ship', 'actor': 'taixe.sn', 'lines': [{'request_line': 'p1', 'qty': 60}]}],
+        'documents': const [], 'driver_actions': j.driverActions,
+      });
+      await openScreen(tester, () => ActionFormScreen(spec: actionSpecs['deliver']!, detail: d), size: const Size(400, 1600));
+      await press(tester);
+      expectButtonNamesOnScreen(tester, 'giao bưu điện có số kiện');
+      stopTimers();
+    });
+
+    for (final c in [
+      ('delivery_failed', 'không giao được'),
+      ('refuse_handover', 'không nhận hàng'),
+      ('complete', 'chụp phiếu, hoàn tất'),
+    ]) {
+      testWidgets('${c.$2}: bấm khi chưa làm gì — câu gọi đúng tên nút', (tester) async {
+        position = (lat: 18.97, lng: 105.6);
+        final d = switch (c.$1) {
+          'refuse_handover' => detail(actions: const ['receive_handover', 'refuse_handover']),
+          'complete' => RequestDetail.fromJson({
+              'request': {'id': 'r3', 'code': 'KV2-THU-3', 'leg': 2, 'status': 'delivered', 'version': 7, 'meta': {}},
+              'hub': {'code': 'SN', 'name': 'Sao Nghệ', 'partner': 'Sao Nghệ'},
+              'lines': [{'id': 'p1', 'product_code': 'NRC36', 'product_name': 'Nước rửa chén 3,6kg', 'unit': 'can', 'qty': 60}],
+              'checkpoints': const [], 'documents': const [], 'driver_actions': const ['complete'],
+            }),
+          _ => post(),
+        };
+        await openScreen(tester, () => ActionFormScreen(spec: actionSpecs[c.$1]!, detail: d), size: const Size(400, 1600));
+        await press(tester);
+        expect(expectButtonNamesOnScreen(tester, c.$2), greaterThan(0));
+        expect(find.textContaining('Ảnh hiện trường'), findsNothing);
+        expect(find.textContaining('"Thiếu hoặc lệch"'), findsNothing);
+        stopTimers();
+      });
+    }
+
+    testWidgets('khung báo chưa có vị trí, khung máy ảnh: tên nút trong câu có trong khung', (tester) async {
+      LocationService.locateOverride = () async => const LocateResult(null, LocFail.serviceOff);
+      await openScreen(tester, () => ActionFormScreen(spec: actionSpecs['delivery_failed']!, detail: post()), size: const Size(400, 1600));
+      await tester.tap(find.text(actionReasons('delivery_failed').first));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('photo-other')));
+      await tester.pumpAndSettle();
+      await press(tester);
+      expect(find.text('Máy chưa lấy được vị trí'), findsOneWidget);
+      expect(expectButtonNamesOnScreen(tester, 'khung vị trí'), greaterThan(0));
+      await tester.tap(find.byKey(const Key('btn-understood')));
+      await tester.pumpAndSettle();
+      PhotoService.captureOverride = () async => throw PlatformException(code: 'camera_access_denied');
+      await tester.tap(find.text('Chụp thêm'));
+      await tester.pumpAndSettle();
+      expect(expectButtonNamesOnScreen(tester, 'khung máy ảnh'), greaterThan(0));
+      stopTimers();
+    });
+
+    testWidgets('Ghi hàng thiếu: "quay lại bấm "Đủ …"" đúng chữ nút "Đủ" của mặt hàng ở màn đếm', (tester) async {
+      await openScreen(tester, () => CountScreen(step: 7, detail: b7()), size: const Size(400, 1400));
+      final okLabel = tester.widget<Text>(find.descendant(of: find.byKey(const Key('count-ok-NRC36')), matching: find.byType(Text))).data!;
+      expect(okLabel, startsWith('Đủ '));
+      await tester.tap(find.byKey(const Key('count-short-NRC36')));
+      await tester.pumpAndSettle();
+      await press(tester);
+      final msg = visibleTexts(tester).firstWhere((t) => t.contains('quay lại bấm'));
+      expect(msg, contains('"$okLabel"'));
+      stopTimers();
+    });
+
+    test('câu máy chủ đã viết lại: tên nút trùng nút của màn có lỗi đó', () {
+      String q(String m) => RegExp(r'"([^"]+)"').firstMatch(serverIssue(m).message)?.group(1) ?? '';
+      expect(q('Bắt buộc ảnh hàng'), photoButton('pick_up', 'goods'));
+      expect(q('Bắt buộc ảnh biên bản/phiếu giao đã ký'), photoButton('complete', 'receipt'));
+      expect(q('Bắt buộc ảnh tại bưu điện'), photoButton('delivery_failed', 'other'));
+      expect(q('Từ chối nhận phải có ảnh'), photoButton('refuse_handover', 'damage'));
+      expect(q('Báo chênh lệch phải có ảnh'), photoButton('deliver', 'damage'));
+      expect(q('Phải chọn ngày giờ nhận hàng tại bến'), 'Lúc mấy giờ?');
+      expect(q('Số thực nhận khác số đã xuất'), 'Thiếu', reason: 'nút "Thiếu" ở màn đếm');
+      expect(q('Không có dòng nào lệch số đã xuất'), 'Đủ', reason: 'nút "Đủ …" ở màn đếm');
+      expect(RegExp(r'"([^"]+)"').firstMatch(blockedOfMessage('Đang chờ Lilog cập nhật số xuất kho')!.todo)?.group(1),
+          'Xác nhận đã nhận đủ hàng', reason: 'nút của màn nhận hàng ở kho khi đủ hàng');
+      expect(RegExp(r'"([^"]+)"').firstMatch(blockedOfMessage('Tài xế chưa nhận phiếu xuất kho')!.todo)?.group(1), 'Xác nhận đã nhận hàng');
+    });
+
+    test('màn "Xong": việc tiếp theo gọi đúng tên nút sẽ hiện trên thẻ đơn', () {
+      final j = jobOf('handed_over', const []);
+      expect(doneInfo('receive_handover', j).nextSub, contains('"${cardButton('start_transit')}"'));
+      expect(doneInfo('deliver', j).nextSub, contains('"${cardButton('complete')}"'));
+    });
+  });
+
+  group('rc.2 C3 — tên bưu điện không lặp', () {
+    test('địa chỉ đã bắt đầu bằng "Bưu điện …" thì dùng luôn phần đó', () {
+      expect(postName(const Place(name: 'Bưu điện', address: 'Bưu điện Cửa Lò, Phường Nghi Thủy, Nghệ An')), 'Bưu điện Cửa Lò');
+      expect(postName(const Place(name: '', address: 'Bưu điện Cửa Lò')), 'Bưu điện Cửa Lò');
+      expect(postName(const Place(name: 'Bưu điện', address: 'Bưu điện, Xã Vạn An, Bắc Ninh')), 'Bưu điện Xã Vạn An');
+      expect(postName(const Place(name: 'Bưu điện', address: 'Thôn 3, Xã Vạn An, Bắc Ninh')), 'Bưu điện Xã Vạn An', reason: 'quy tắc cũ giữ nguyên');
+      expect(postName(const Place(name: 'Bưu điện Nghi Lộc', address: 'Bưu điện Cửa Lò')), 'Bưu điện Nghi Lộc', reason: 'tên riêng giữ nguyên');
+      expect(postName(const Place(name: 'Bưu điện', address: 'Bưu điện Cửa Lò, Nghệ An')).contains('Bưu điện Bưu điện'), isFalse);
     });
   });
 }
