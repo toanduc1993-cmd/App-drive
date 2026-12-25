@@ -69,13 +69,6 @@ class _CountScreenState extends ConsumerState<CountScreen> {
     }));
   }
 
-  @override
-  void dispose() {
-    final id = d.job.id;
-    scheduleMicrotask(() => FormFocus.leave(id));
-    super.dispose();
-  }
-
   Future<void> _load() async {
     final saved = await CountStore.load(_account, d.job.id, widget.step) ?? const CountDraft();
     final units = {for (final l in d.lines) l.id: l.unit};
@@ -107,12 +100,28 @@ class _CountScreenState extends ConsumerState<CountScreen> {
 
   // ── Đếm ─────────────────────────────────────────────────────────────────────
 
+  /// Sau khi bấm "Đủ" (1.3.0+22): bỏ qua lần chạm trong 0,5 giây kế tiếp trên nút của mặt hàng khác — các thẻ dồn lên,
+  /// chạm đúp không tính nhầm mặt hàng bên dưới.
+  Timer? _okGuard;
+  bool get _guarded => _okGuard?.isActive ?? false;
+
+  @override
+  void dispose() {
+    _okGuard?.cancel();
+    final id = d.job.id;
+    scheduleMicrotask(() => FormFocus.leave(id));
+    super.dispose();
+  }
+
   void _ok(ProductCount p) {
+    if (_guarded) return;
+    _okGuard = Timer(const Duration(milliseconds: 500), () {});
     _changed = {..._changed}..removeWhere((k, _) => p.product.lots.any((l) => l.id == k));
     _update(markAll(_draft, p.product, _ref));
   }
 
   Future<void> _short(ProductCount p) async {
+    if (_guarded) return;
     final r = await Navigator.of(context).push<ShortageResult>(MaterialPageRoute(
       builder: (_) => ShortageScreen(
         product: p.product,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'screens/splash_screen.dart';
+import 'services/screen_lock.dart';
 import 'services/session_manager.dart';
 import 'theme/app_theme.dart';
 import 'widgets/env_badge.dart';
@@ -32,9 +33,15 @@ class XecaDriverApp extends StatelessWidget {
         GlobalCupertinoLocalizations.delegate,
       ],
       // Bọc mọi route: bản không phải prod luôn thấy môi trường + backend đang nối.
-      builder: (context, child) => KeyboardHost(
-          child: UpgradeHost(
-              child: PushListener(child: TopNoticeHost(child: SyncHost(child: EnvBadge(child: child ?? const SizedBox.shrink())))))),
+      builder: appShell,
     );
   }
 }
+
+/// Lớp bọc mọi màn: cỡ chữ tối đa 1,3 lần, bàn phím, nâng cấp, thông báo đẩy, dòng báo, đồng bộ, nhãn môi trường.
+Widget appShell(BuildContext context, Widget? child) => MediaQuery.withClampedTextScaling(
+      maxScaleFactor: kMaxTextScale,
+      child: KeyboardHost(
+          child: UpgradeHost(
+              child: PushListener(child: TopNoticeHost(child: SyncHost(child: EnvBadge(child: child ?? const SizedBox.shrink())))))),
+    );

@@ -322,11 +322,13 @@ void main() {
       expect(find.byKey(const Key('photo-goods')), findsNothing);
       expect(statusText('Còn 2 mặt hàng chưa đếm'), findsOneWidget);
 
+      await tester.pump(const Duration(milliseconds: 600)); // nút "Đủ" bỏ qua lần chạm trong 0,5 giây (1.3.0+22)
       await tester.tap(find.byKey(const Key('count-ok-NRC36')));
       await tester.pumpAndSettle();
       expect(find.text('Đã đếm 1 trên 2 mặt hàng'), findsOneWidget);
       expect(find.byKey(const Key('counted-NRC36')), findsOneWidget);
       await tester.ensureVisible(find.byKey(const Key('count-ok-ST900')));
+      await tester.pump(const Duration(milliseconds: 600)); // nút "Đủ" bỏ qua lần chạm trong 0,5 giây (1.3.0+22)
       await tester.tap(find.byKey(const Key('count-ok-ST900')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('photo-goods')), findsOneWidget);
@@ -338,9 +340,11 @@ void main() {
 
     testWidgets('bấm khi còn thiếu ảnh: cuộn tới ô ảnh, viền đỏ, câu hành động, dòng "Còn thiếu…" trên nút; chụp xong gửi pick_up', (tester) async {
       await openScreen(tester, () => CountScreen(step: 7, detail: b7()), size: const Size(400, 560));
+      await tester.pump(const Duration(milliseconds: 600)); // nút "Đủ" bỏ qua lần chạm trong 0,5 giây (1.3.0+22)
       await tester.tap(find.byKey(const Key('count-ok-NRC36')));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.byKey(const Key('count-ok-ST900')));
+      await tester.pump(const Duration(milliseconds: 600)); // nút "Đủ" bỏ qua lần chạm trong 0,5 giây (1.3.0+22)
       await tester.tap(find.byKey(const Key('count-ok-ST900')));
       await tester.pumpAndSettle();
       await tester.drag(find.byType(ListView), const Offset(0, 600));
@@ -368,6 +372,7 @@ void main() {
 
     testWidgets('đếm dở rồi thoát, vào lại vẫn đếm tiếp từ chỗ cũ', (tester) async {
       await openScreen(tester, () => CountScreen(step: 7, detail: b7()));
+      await tester.pump(const Duration(milliseconds: 600)); // nút "Đủ" bỏ qua lần chạm trong 0,5 giây (1.3.0+22)
       await tester.tap(find.byKey(const Key('count-ok-NRC36')));
       await tester.pumpAndSettle();
       await tester.pageBack();
@@ -381,6 +386,7 @@ void main() {
 
     testWidgets('thiếu: màn "Ghi hàng thiếu" bắt số, lý do bằng nút và ảnh; lưu xong gửi báo thiếu một lần cho cả đơn', (tester) async {
       await openScreen(tester, () => CountScreen(step: 7, detail: b7()), size: const Size(400, 800));
+      await tester.pump(const Duration(milliseconds: 600)); // nút "Đủ" bỏ qua lần chạm trong 0,5 giây (1.3.0+22)
       await tester.tap(find.byKey(const Key('count-short-NRC36')));
       await tester.pumpAndSettle();
       expect(find.widgetWithText(AppBar, 'Ghi hàng thiếu'), findsOneWidget);
@@ -406,6 +412,7 @@ void main() {
       expect(find.byKey(const Key('counted-NRC36')), findsOneWidget);
       expect(find.text('198 trên 200 can'), findsOneWidget);
       await tester.ensureVisible(find.byKey(const Key('count-ok-ST900')));
+      await tester.pump(const Duration(milliseconds: 600)); // nút "Đủ" bỏ qua lần chạm trong 0,5 giây (1.3.0+22)
       await tester.tap(find.byKey(const Key('count-ok-ST900')));
       await tester.pumpAndSettle();
       expect(find.text('Chưa nhận hàng được ngay'), findsOneWidget);
@@ -428,8 +435,10 @@ void main() {
       await openScreen(tester, () => CountScreen(step: 9, detail: detail(actions: const ['receive_handover', 'refuse_handover'])),
           size: const Size(400, 900));
       expect(find.byKey(const Key('bottom-link')), findsOneWidget, reason: '"Hàng hỏng nặng, không nhận" khi máy chủ trả nút');
+      await tester.pump(const Duration(milliseconds: 600)); // nút "Đủ" bỏ qua lần chạm trong 0,5 giây (1.3.0+22)
       await tester.tap(find.byKey(const Key('count-ok-NRC36')));
       await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 600)); // nút "Đủ" bỏ qua lần chạm trong 0,5 giây (1.3.0+22)
       await tester.tap(find.byKey(const Key('count-ok-ST900')));
       await tester.pumpAndSettle();
       expect(find.byType(CodeInput), findsOneWidget);
@@ -647,9 +656,11 @@ void main() {
     testWidgets('màn đếm: ảnh còn đang tải khi bấm (vào hàng đợi) → màn "Xong" nhưng bản đếm còn nguyên', (tester) async {
       api = FakeApi(hold: Completer<void>());
       await openScreen(tester, () => CountScreen(step: 7, detail: b7()), size: const Size(400, 900));
+      await tester.pump(const Duration(milliseconds: 600)); // nút "Đủ" bỏ qua lần chạm trong 0,5 giây (1.3.0+22)
       await tester.tap(find.byKey(const Key('count-ok-NRC36')));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.byKey(const Key('count-ok-ST900')));
+      await tester.pump(const Duration(milliseconds: 600)); // nút "Đủ" bỏ qua lần chạm trong 0,5 giây (1.3.0+22)
       await tester.tap(find.byKey(const Key('count-ok-ST900')));
       await tester.pumpAndSettle();
       await tapReal(tester, find.byKey(const Key('photo-goods')));
@@ -712,6 +723,7 @@ void main() {
       expect(find.byType(CountScreen), findsOneWidget);
       expect(find.text('Đã đếm 0 trên 2 mặt hàng'), findsOneWidget, reason: '3 lô cùng mã hàng là một mặt hàng');
       expect(find.byKey(const Key('count-ok-NRC36')), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 600)); // nút "Đủ" bỏ qua lần chạm trong 0,5 giây (1.3.0+22)
       await tester.tap(find.byKey(const Key('count-ok-NRC36')));
       await tester.pumpAndSettle();
       final draft = (await CountStore.load(account, 'r1', 7))!;

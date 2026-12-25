@@ -28,6 +28,10 @@ import 'package:xeca_driver/services/sync_queue.dart';
 import 'package:xeca_driver/services/xeca_api.dart';
 import 'package:xeca_driver/widgets/top_notice.dart';
 import 'package:xeca_driver/widgets/keyboard_host.dart';
+import 'package:xeca_driver/app.dart' show appShell;
+import 'package:xeca_driver/screens/jobs/jobs_screen.dart';
+import 'package:xeca_driver/screens/jobs/job_detail_screen.dart';
+import 'package:xeca_driver/services/screen_lock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -646,5 +650,172 @@ void main() {
         stopTimers();
       });
     }
+  });
+
+  // ── rc.2 nhóm B — bấm nhầm, tưởng nút hỏng ─────────────────────────────────
+
+  Job jobOf(String status, List<String> actions, {String id = 'r1', String code = 'KV1-THU-1'}) => Job.fromJson({
+        'id': id, 'code': code, 'leg': 1, 'status': status, 'pickup': {'name': 'Kho tổng BTCOM'},
+        'drop_point': {'name': 'Kho Sao Nghệ'}, 'hub': {'partner': 'Sao Nghệ'}, 'actions': actions, 'my_roles': ['drv_hn'],
+      });
+
+  /// Thao tác gửi lên máy chủ chờ [gate] mới trả lời (mạng chậm).
+  void slowActs(Completer<void> gate) {
+    ApiClient.client = MockClient((req) async {
+      if (req.url.path.endsWith('/kv.request/act')) await gate.future;
+      return server.handle(req);
+    });
+  }
+
+  Future<void> spin(WidgetTester tester, [int n = 10]) async {
+    for (var i = 0; i < n; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  group('rc.2 B1 — bấm là khoá nút, hiện vòng quay; bấm nhiều lần chỉ gửi một thao tác', () {
+    testWidgets('thẻ đơn "Tôi đã tới bến": bấm 3 lần chỉ gửi một thao tác', (tester) async {
+      final gate = Completer<void>();
+      slowActs(gate);
+      server.detail = {...detailJson(status: 'picked_up', actions: const ['request_handover']), 'roles': ['drv_hn']};
+      await container.read(sessionProvider.notifier).login(account, 'pw');
+      await tester.pumpWidget(UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(home: Scaffold(body: SingleChildScrollView(child: JobCard(job: jobOf('picked_up', ['request_handover'])))))));
+      final btn = find.byKey(const Key('card-action-r1'));
+      expect(find.descendant(of: btn, matching: find.text('Tôi đã tới bến')), findsOneWidget);
+      await tester.tap(btn);
+      await tester.pump();
+      expect(find.byKey(const Key('btn-busy')), findsOneWidget, reason: 'bấm là hiện vòng quay ngay');
+      expect(tester.widget<FilledButton>(find.descendant(of: btn, matching: find.byType(FilledButton))).onPressed, isNull);
+      await tester.tap(btn, warnIfMissed: false);
+      await tester.pump();
+      await tester.tap(btn, warnIfMissed: false);
+      await spin(tester, 3);
+      gate.complete();
+      await spin(tester);
+      expect(server.acts.where((a) => a[1] == 'request_handover').length, 1);
+      stopTimers();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('chi tiết đơn "Tôi đã tới bến": bấm 3 lần chỉ gửi một thao tác', (tester) async {
+      final gate = Completer<void>();
+      slowActs(gate);
+      server.detail = {...detailJson(status: 'picked_up', actions: const ['request_handover']), 'roles': ['drv_hn']};
+      await openScreen(tester, () => const JobDetailScreen(requestId: 'r1'));
+      await spin(tester);
+      final btn = submit();
+      expect(find.descendant(of: btn, matching: find.text('Tôi đã tới bến')), findsOneWidget);
+      await tester.tap(btn);
+      await tester.pump();
+      expect(tester.widget<FilledButton>(btn).onPressed, isNull, reason: 'khoá nút ngay');
+      await tester.tap(btn, warnIfMissed: false);
+      await tester.pump();
+      await tester.tap(btn, warnIfMissed: false);
+      await spin(tester, 3);
+      gate.complete();
+      await spin(tester);
+      expect(server.acts.where((a) => a[1] == 'request_handover').length, 1);
+      stopTimers();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('thẻ đơn: mở màn việc chỉ một lần dù bấm liên tiếp', (tester) async {
+      server.detail = {...detailJson(status: 'hn_accepted', actions: const ['pick_up', 'report_pickup_diff']), 'roles': ['drv_hn']};
+      await container.read(sessionProvider.notifier).login(account, 'pw');
+      await tester.pumpWidget(UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+              home: Scaffold(
+                  body: SingleChildScrollView(
+                      child: JobCard(job: jobOf('hn_accepted', ['pick_up', 'report_pickup_diff'])))))));
+      final btn = find.byKey(const Key('card-action-r1'));
+      await tester.tap(btn);
+      await tester.tap(btn, warnIfMissed: false);
+      await tester.tap(btn, warnIfMissed: false);
+      await spin(tester);
+      expect(find.byType(CountScreen), findsOneWidget, reason: 'không mở chồng hai màn');
+      stopTimers();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('lỗi không phải của máy chủ cũng báo ra, không im lặng; nút mở lại', (tester) async {
+      ApiClient.client = MockClient((req) async {
+        if (req.url.path.endsWith('/kv.request/detail')) throw StateError('lỗi lạ');
+        return server.handle(req);
+      });
+      await container.read(sessionProvider.notifier).login(account, 'pw');
+      await tester.pumpWidget(UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(home: Scaffold(body: SingleChildScrollView(child: JobCard(job: jobOf('picked_up', ['request_handover'])))))));
+      await tester.tap(find.byKey(const Key('card-action-r1')));
+      await spin(tester);
+      expect(TopNotice.current.value, isNotNull, reason: 'phải báo cho tài xế');
+      expect(find.byKey(const Key('btn-busy')), findsNothing, reason: 'xong thì mở lại nút');
+      stopTimers();
+    });
+  });
+
+  group('rc.2 B2 — nút "Đủ" bỏ qua lần chạm trong 0,5 giây kế tiếp', () {
+    testWidgets('bấm đúp chỉ tính một mặt hàng', (tester) async {
+      await openScreen(tester, () => CountScreen(step: 7, detail: b7()), size: const Size(400, 1400));
+      final first = find.byKey(const Key('count-ok-NRC36'));
+      final at = tester.getCenter(first);
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.tapAt(at); // thẻ dưới dồn lên đúng chỗ ngón tay
+      await tester.pump(const Duration(milliseconds: 120));
+      if (find.byKey(const Key('count-ok-ST900')).evaluate().isNotEmpty) {
+        await tester.tap(find.byKey(const Key('count-ok-ST900')));
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('Đã đếm 1 trên 2 mặt hàng'), findsOneWidget, reason: 'chạm đúp không tính nhầm mặt hàng thứ hai');
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(find.byKey(const Key('count-ok-ST900')));
+      await tester.pumpAndSettle();
+      expect(find.text('Đã đếm 2 trên 2 mặt hàng'), findsOneWidget, reason: 'qua 0,5 giây thì bấm bình thường');
+      stopTimers();
+    });
+  });
+
+  group('rc.2 B3 — màn dọc, chữ phóng to tối đa 1,3 lần', () {
+    testWidgets('chữ hệ thống 2 lần thì ứng dụng chỉ phóng 1,3 lần', (tester) async {
+      double? scale;
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: MaterialApp(
+            builder: appShell,
+            home: Builder(builder: (c) {
+              scale = MediaQuery.textScalerOf(c).scale(10) / 10;
+              return const SizedBox();
+            }),
+          ),
+        ),
+      ));
+      expect(scale, closeTo(1.3, 0.001));
+      stopTimers();
+    });
+
+    testWidgets('điện thoại khoá màn dọc; máy tính bảng không khoá', (tester) async {
+      final calls = <MethodCall>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (c) async {
+        if (c.method == 'SystemChrome.setPreferredOrientations') calls.add(c);
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      await lockPortraitOnPhone();
+      expect(calls.single.arguments, ['DeviceOrientation.portraitUp']);
+      calls.clear();
+      tester.view.physicalSize = const Size(1600, 2560);
+      tester.view.devicePixelRatio = 2;
+      await lockPortraitOnPhone();
+      expect(calls, isEmpty);
+    });
   });
 }

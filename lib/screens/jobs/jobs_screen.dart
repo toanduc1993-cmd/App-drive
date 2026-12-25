@@ -19,6 +19,7 @@ import '../../widgets/error_view.dart';
 import '../../widgets/flow_kit.dart';
 import '../account/account_screen.dart';
 import 'job_detail_screen.dart';
+import '../../widgets/top_notice.dart';
 import 'open_action.dart';
 import 'step_screens.dart' show handleRunError;
 
@@ -204,13 +205,32 @@ class _EmptyState extends StatelessWidget {
 }
 
 /// Băng xanh đầu danh sách: việc mới chờ nhận.
-class _NewJobBanner extends ConsumerWidget {
+class _NewJobBanner extends ConsumerStatefulWidget {
   const _NewJobBanner({required this.job, required this.count, required this.onChanged});
   final Job job;
   final int count;
   final Future<void> Function() onChanged;
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_NewJobBanner> createState() => _NewJobBannerState();
+}
+
+class _NewJobBannerState extends ConsumerState<_NewJobBanner> {
+  bool _busy = false;
+  Job get job => widget.job;
+
+  Future<void> _open() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await _go(context, ref, job, 'accept_hn', widget.onChanged);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final count = widget.count;
     final g = summaryOf(job, cached: ref.watch(cachedDetailProvider(job.id)).valueOrNull);
     final t = cardTitle(job, g);
     final d = DateTime.tryParse(job.requestedDate ?? '')?.toLocal();
@@ -222,7 +242,7 @@ class _NewJobBanner extends ConsumerWidget {
         child: InkWell(
           key: Key('new-job-${job.id}'),
           borderRadius: BorderRadius.circular(18),
-          onTap: () => _go(context, ref, job, 'accept_hn', onChanged),
+          onTap: _busy ? null : _open,
           child: Padding(
             padding: const EdgeInsets.all(18),
             child: Row(children: [
@@ -241,7 +261,9 @@ class _NewJobBanner extends ConsumerWidget {
                 alignment: Alignment.center,
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                 decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
-                child: Text('Xem', style: AppTheme.sora(size: 17, color: AppColors.brand)),
+                child: _busy
+                    ? const SizedBox(height: 22, width: 22, child: CircularProgressIndicator(strokeWidth: 2.4))
+                    : Text('Xem', style: AppTheme.sora(size: 17, color: AppColors.brand)),
               ),
             ]),
           ),
@@ -266,9 +288,15 @@ Future<void> _go(BuildContext context, WidgetRef ref, Job job, String action, Fu
     }
   } on ApiException catch (e) {
     if (context.mounted) await handleRunError(context, e);
+  } on Object {
+    // Lỗi khác (không phải máy chủ trả lời): vẫn báo, không im lặng.
+    TopNotice.show(kNotOpened, color: AppColors.red);
   }
   await onChanged();
 }
+
+/// Không mở được đơn vì lỗi không phải của máy chủ (1.3.0+22).
+const kNotOpened = 'Chưa mở được đơn. Kiểm tra mạng rồi bấm lại; vẫn không được thì gọi vận hành XECA';
 
 /// Thẻ một đơn (bản phác 01 / 10).
 class JobCard extends ConsumerWidget {
@@ -334,15 +362,10 @@ class JobCard extends ConsumerWidget {
           ]),
           const SizedBox(height: 8),
           if (action != null)
-            FilledButton(
+            LockButton(
               key: Key('card-action-${job.id}'),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(kMainButtonHeight),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                textStyle: AppTheme.sora(size: 18, weight: FontWeight.w800),
-              ),
+              label: cardButton(action),
               onPressed: () => _go(context, ref, job, action, changed),
-              child: Text(cardButton(action)),
             )
           else
             Container(

@@ -20,6 +20,9 @@ import '../../utils/format.dart';
 import '../../widgets/account_switcher.dart';
 import '../../widgets/error_view.dart';
 import '../../widgets/flow_kit.dart';
+import '../../models/server_errors.dart';
+import '../../services/api_client.dart';
+import '../../widgets/top_notice.dart';
 import 'open_action.dart';
 import 'photo_viewer.dart';
 import 'step_screens.dart';
@@ -294,7 +297,23 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> with RouteAwa
       );
     }
     if (!canOpen(a)) return null;
-    return BottomBar(label: cardButton(a), onPressed: () => openAction(context, ref, d, a));
+    return BottomBar(label: cardButton(a), busy: _acting, onPressed: () => _act(d, a));
+  }
+
+  /// Nút ở chi tiết đơn (1.3.0+22): khoá ngay khi bấm, hiện vòng quay, xong mới mở lại; lỗi nào cũng báo ra.
+  bool _acting = false;
+  Future<void> _act(RequestDetail d, String a) async {
+    if (_acting) return;
+    setState(() => _acting = true);
+    try {
+      await openAction(context, ref, d, a);
+    } on ApiException catch (e) {
+      if (mounted) await handleRunError(context, e);
+    } on Object {
+      TopNotice.show(kNotSent, color: AppColors.red);
+    } finally {
+      if (mounted) setState(() => _acting = false);
+    }
   }
 }
 

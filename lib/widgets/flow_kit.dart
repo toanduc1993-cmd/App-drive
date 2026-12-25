@@ -716,6 +716,43 @@ class PhotoThumbs extends StatelessWidget {
   }
 }
 
+/// Nút chính khoá ngay khi bấm (1.3.0+22): hiện vòng quay, bấm thêm không làm gì, xong mới mở lại — tài xế không tưởng nút hỏng,
+/// bấm nhiều lần chỉ gửi một thao tác.
+class LockButton extends StatefulWidget {
+  const LockButton({super.key, required this.label, required this.onPressed});
+  final String label;
+  final Future<void> Function() onPressed;
+  @override
+  State<LockButton> createState() => _LockButtonState();
+}
+
+class _LockButtonState extends State<LockButton> {
+  bool _busy = false;
+
+  Future<void> _press() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await widget.onPressed();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FilledButton(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size.fromHeight(kMainButtonHeight),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          textStyle: AppTheme.sora(size: 18, weight: FontWeight.w800),
+        ),
+        onPressed: _busy ? null : _press,
+        child: _busy
+            ? const SizedBox(key: Key('btn-busy'), height: 22, width: 22, child: CircularProgressIndicator(strokeWidth: 2.4))
+            : Text(widget.label),
+      );
+}
+
 /// Câu báo đã đủ ảnh — báo ngay lúc bấm chụp.
 String photoLimitNote() => 'Đã đủ ${PhotoService.maxPerAction} ảnh — bấm dấu × trên ảnh để xoá bớt rồi chụp thêm';
 
