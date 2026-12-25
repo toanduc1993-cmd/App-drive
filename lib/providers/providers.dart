@@ -40,6 +40,7 @@ final jobsProvider = FutureProvider.autoDispose.family<List<Job>, String>((ref, 
       ];
       await OfflineStore.saveJobs(account, filter, merged);
       if (filter == 'active') {
+        await _refreshDiffDetails(api, account, merged);
         unawaited(_prefetch(api, account, merged));
         // Bản đếm dở của đơn đã qua bước đếm (hoặc không còn là việc của mình): xoá cùng ảnh trên máy (đợt B mục 2b.4).
         unawaited(CountStore.prune(account, {for (final j in merged) '${j['id']}': '${j['status']}'}));
@@ -54,6 +55,24 @@ final jobsProvider = FutureProvider.autoDispose.family<List<Job>, String>((ref, 
     return cached.jobs.map(Job.fromJson).toList();
   }
 });
+
+/// Máy chủ trả "Xác nhận biên bản chênh lệch" suốt từ lúc bàn giao tới khi đóng đơn; biên bản còn chờ hay không chỉ có trong chi
+/// tiết đơn. Tải lại chi tiết các đơn đó TRƯỚC khi hiện danh sách — bản đã lưu có thể cũ hơn biên bản (đơn ngoài 30 đơn tải sẵn,
+/// vừa chuyển tài khoản), khi đó thẻ đơn xếp nhầm vào "Đã xong".
+Future<void> _refreshDiffDetails(XecaApi api, String account, List<Map<String, dynamic>> jobs) async {
+  final ids = [
+    for (final j in jobs)
+      if ((j['actions'] as List? ?? const []).contains('confirm_diff_report') && SyncQueue.instance.pendingFor(account, '${j['id']}').isEmpty)
+        '${j['id']}',
+  ];
+  for (final id in ids.take(10)) {
+    try {
+      await OfflineStore.saveDetail(account, id, await api.detailRaw(id, as: account));
+    } on ApiException catch (e) {
+      if (e.code == 'NETWORK') return;
+    }
+  }
+}
 
 /// Tải sẵn chi tiết các việc đang làm để dùng khi ngoại tuyến (URD 8.1, tối đa 30).
 Future<void> _prefetch(XecaApi api, String account, List<Map<String, dynamic>> jobs) async {
@@ -119,6 +138,8 @@ final switchSuggestionProvider = FutureProvider.autoDispose.family<SwitchSuggest
 /// Đơn này có biên bản chênh lệch tại bến đang chờ xác nhận không — theo chi tiết đã lưu trên máy ("Việc của tôi" không có
 /// thông tin chứng từ). Dùng để chỉ nhắc "Xác nhận biên bản chênh lệch" khi thật sự có biên bản chờ (1.1.2+10).
 final pendingDiffReportProvider = FutureProvider.autoDispose.family<bool, String>((ref, id) async {
+  // Đọc lại bản đã lưu mỗi lần danh sách việc tải xong (chi tiết vừa được tải lại ở trên).
+  ref.watch(jobsProvider('active'));
   final account = _account(ref);
   if (account == null) return false;
   final cached = await OfflineStore.loadDetail(account, id);
@@ -128,6 +149,8 @@ final pendingDiffReportProvider = FutureProvider.autoDispose.family<bool, String
 
 /// Chi tiết đã lưu trên máy (không gọi máy chủ) — thẻ đơn lấy tên hàng từ đây khi máy chủ chưa gửi trường tên hàng.
 final cachedDetailProvider = FutureProvider.autoDispose.family<RequestDetail?, String>((ref, id) async {
+  // Đọc lại bản đã lưu mỗi lần danh sách việc tải xong (chi tiết vừa được tải lại ở trên).
+  ref.watch(jobsProvider('active'));
   final account = _account(ref);
   if (account == null) return null;
   final cached = await OfflineStore.loadDetail(account, id);

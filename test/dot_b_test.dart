@@ -84,6 +84,7 @@ class FakeServer {
   final acts = <List<dynamic>>[];
   bool uploadOk = false; // false: mất mạng khi tải ảnh
   Map<String, dynamic>? detail; // chi tiết đơn máy chủ trả (đổi được giữa chừng)
+  List<Map<String, dynamic>>? myJobs; // danh sách việc máy chủ trả
   int uploads = 0;
 
   Future<http.Response> handle(http.BaseRequest req) async {
@@ -99,6 +100,7 @@ class FakeServer {
       return onAct?.call(args) ?? ok({'status': 'ok'});
     }
     if (path.endsWith('/kv.request/detail') && detail != null) return ok(detail!);
+    if (path.endsWith('/kv.request/my_jobs') && myJobs != null) return ok(myJobs!);
     if (path.endsWith('/upload')) {
       if (!uploadOk) throw const SocketException('mất mạng');
       uploads++;
@@ -896,6 +898,27 @@ void main() {
       expect(primaryAction(pending), isNull);
       expect(waitingChip(pending), 'Chờ kho sửa phiếu');
       expect(cardButton('request_handover'), 'Tôi đã tới bến');
+    });
+
+    test('biên bản chênh lệch tại bến: bản đã lưu cũ (chưa có biên bản) → tải lại chi tiết, thẻ đơn không xếp nhầm vào "Đã xong"', () async {
+      await container.read(sessionProvider.notifier).login(account, 'pw');
+      final stale = detailJson(status: 'awaiting_handover', actions: const []);
+      await OfflineStore.saveDetail(account, 'r1', {...stale, 'roles': ['drv_hn']});
+      server.myJobs = [
+        {'id': 'r1', 'code': 'KV1-THU-1', 'leg': 1, 'status': 'awaiting_stock_in', 'actions': ['confirm_diff_report'], 'my_roles': ['drv_hn']},
+      ];
+      server.detail = {
+        ...detailJson(status: 'awaiting_stock_in', actions: const ['confirm_diff_report'],
+            documents: const [tokhai, {'kind': 'bbcl', 'no': 'BB-1', 'status': 'pending', 'step': 9}]),
+        'roles': ['drv_hn'],
+      };
+      final sub = container.listen(pendingDiffReportProvider('r1'), (_, __) {});
+      final jobs = await container.read(jobsProvider('active').future);
+      final diff = await container.read(pendingDiffReportProvider('r1').future);
+      expect(diff, isTrue, reason: 'chi tiết vừa tải lại có biên bản đang chờ');
+      expect(primaryAction(jobs.single, pendingDiff: diff), 'confirm_diff_report');
+      expect(groupOf(jobs.single, pendingDiff: diff), JobGroup.doNow);
+      sub.close();
     });
 
     test('tìm theo 5 số cuối mã đơn hoặc tên hàng không dấu', () {
