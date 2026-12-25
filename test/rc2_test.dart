@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -161,6 +162,7 @@ void main() {
     SyncQueue.keepPhotoOverride = null;
     LocationService.currentOverride = null;
     LocationService.locateOverride = null;
+    LocationService.lastAsk = null;
     LocationService.openSettingsOverride = null;
     PhotoService.openSettingsOverride = null;
     debugDefaultTargetPlatformOverride = null;
@@ -459,6 +461,53 @@ void main() {
       await tester.tap(find.byKey(const Key('btn-later')));
       await tester.pumpAndSettle();
       expect(server.acts.map((a) => a[1]), ['deliver']);
+      stopTimers();
+    });
+
+    testWidgets('hộp hỏi quyền vị trí đóng lại không làm hỏi lần thứ hai; quay lại màn chỉ kiểm, không hỏi', (tester) async {
+      var calls = 0;
+      final asking = Completer<LocateResult>();
+      LocationService.locateOverride = () {
+        calls++;
+        return calls == 1 ? asking.future : Future.value(const LocateResult(null, LocFail.denied));
+      };
+      await openScreen(tester, () => ActionFormScreen(spec: actionSpecs['deliver']!, detail: post()), size: const Size(400, 1400));
+      expect(calls, 1);
+      expect(LocationService.lastAsk, isTrue, reason: 'mở màn thì được hỏi quyền');
+      // Hộp hỏi quyền của Android đang mở → ứng dụng tạm dừng rồi chạy lại khi hộp đóng.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(calls, 1, reason: 'đang hỏi thì không hỏi chồng');
+      asking.complete(const LocateResult(null, LocFail.denied));
+      await tester.pumpAndSettle();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(calls, 2);
+      expect(LocationService.lastAsk, isFalse, reason: 'quay lại màn chỉ kiểm lại, không hiện hộp hỏi quyền');
+      stopTimers();
+    });
+
+    testWidgets('chụp ảnh khi chưa có vị trí: lấy lại ở nền nhưng không hỏi quyền; bấm nút gửi thì mới hỏi', (tester) async {
+      var calls = 0;
+      LocationService.locateOverride = () async {
+        calls++;
+        return const LocateResult(null, LocFail.denied);
+      };
+      await fill(tester);
+      final before = calls;
+      final take = find.byKey(const Key('photo-goods'));
+      await tester.ensureVisible(take);
+      await tester.tap(take);
+      await tester.pumpAndSettle();
+      expect(calls, greaterThan(before));
+      expect(LocationService.lastAsk, isFalse, reason: 'chụp ảnh không làm hiện hộp hỏi quyền');
+      await tester.ensureVisible(find.byKey(const Key('btn-later')));
+      await tester.tap(find.byKey(const Key('btn-later')));
+      await tester.pumpAndSettle();
+      expect(LocationService.lastAsk, isTrue, reason: 'tài xế bấm gửi thì được hỏi quyền');
+      expect(find.text('Máy chưa lấy được vị trí'), findsOneWidget);
       stopTimers();
     });
 
@@ -1237,6 +1286,93 @@ void main() {
         await openScreen(tester, e.value, size: const Size(400, 1400));
         expect(badgeText(), findsWidgets);
         stopTimers();
+      });
+    }
+  });
+
+  group('rc.2 E2 — màn 360x640, chữ 1,3 lần, máy hai tài khoản: tiêu đề tự thu nhỏ cho vừa 2 dòng', () {
+    // Phông thật (Sora) tải lúc chạy nên không có trong kiểm thử; phông thay thế rộng gấp đôi nên chỉ kiểm cơ chế:
+    // chỗ hẹp thì cỡ chữ giảm (không giữ cỡ gốc rồi cắt chữ cuối), chỗ rộng thì giữ nguyên. Ảnh máy ảo xác nhận chữ trọn vẹn.
+    final screens = <String, Widget Function()>{
+      'hẹn giờ': () => ActionFormScreen(spec: actionSpecs['schedule']!, detail: detail(status: 'confirmed', actions: const ['schedule'])),
+      'nhận hàng ở kho': () => CountScreen(step: 7, detail: b7()),
+      'nhận hàng tại bến': () => CountScreen(step: 9, detail: detail()),
+      'giao bưu điện': () => ActionFormScreen(spec: actionSpecs['deliver']!, detail: post()),
+      'không giao được': () => ActionFormScreen(spec: actionSpecs['delivery_failed']!, detail: post()),
+      'ghi hàng thiếu': () =>
+          ShortageScreen(product: productsOf(b7().lines).first, ref: const {'l1': 200, 'l2': 60}, action: 'report_pickup_diff'),
+    };
+    double? sizeOf(WidgetTester tester) => tester.widget<Text>(find.byKey(const Key('bar-title'))).style?.fontSize;
+    for (final e in screens.entries) {
+      testWidgets('${e.key}: màn hẹp thì thu nhỏ, không lỗi vẽ', (tester) async {
+        await TokenStorage.upsertAccount(const SavedAccount(username: 'taixe.khac', name: 'Tài xế khác', driverTypes: ['3pl']));
+        tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await openScreen(tester, e.value, size: const Size(360, 640));
+        expect(sizeOf(tester), lessThan(17));
+        final ex = tester.takeException();
+        if (ex is FlutterError) {
+          // ignore: avoid_print
+          print('DBG ${ex.diagnostics.map((d) => d.toString()).join('\n')}');
+        }
+        expect(ex, isNull);
+        stopTimers();
+      });
+    }
+    testWidgets('màn rộng, chữ thường: tiêu đề giữ cỡ gốc', (tester) async {
+      await openScreen(tester, () => ActionFormScreen(spec: actionSpecs['deliver']!, detail: post()), size: const Size(800, 900));
+      final t = tester.renderObject<RenderParagraph>(find.descendant(of: find.byKey(const Key('bar-title')), matching: find.byType(RichText)));
+      expect(t.didExceedMaxLines, isFalse);
+      expect(sizeOf(tester), isNull, reason: 'không đổi cỡ khi đã vừa');
+      stopTimers();
+    });
+  });
+
+  group('rc.2 E2 — màn 360x640, chữ 1,3 lần: các màn có nút chính không tràn khung, nút vẫn bấm được', () {
+    final screens = <String, Widget Function()>{
+      'việc mới': () => AcceptScreen(detail: detail(status: 'hn_assigned', actions: const ['accept_hn', 'decline_hn'])),
+      'không nhận việc': () =>
+          ActionFormScreen(spec: actionSpecs['decline_hn']!, detail: detail(status: 'hn_assigned', actions: const ['accept_hn', 'decline_hn'])),
+      'hẹn giờ': () => ActionFormScreen(spec: actionSpecs['schedule']!, detail: detail(status: 'confirmed', actions: const ['schedule'])),
+      'nhận hàng ở kho': () => CountScreen(step: 7, detail: b7()),
+      'nhận hàng tại bến': () => CountScreen(step: 9, detail: detail()),
+      'không nhận hàng': () => ActionFormScreen(spec: actionSpecs['refuse_handover']!, detail: detail()),
+      'giao bưu điện': () => ActionFormScreen(spec: actionSpecs['deliver']!, detail: post()),
+      'không giao được': () => ActionFormScreen(spec: actionSpecs['delivery_failed']!, detail: post()),
+      'đã giao xong': () => DoneScreen(action: 'complete', detail: post()),
+    };
+    for (final e in screens.entries) {
+      testWidgets(e.key, (tester) async {
+        await TokenStorage.upsertAccount(const SavedAccount(username: 'taixe.khac', name: 'Tài xế khác', driverTypes: ['3pl']));
+        tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await openScreen(tester, e.value, size: const Size(360, 640));
+        expect(tester.takeException(), isNull, reason: 'tràn khung');
+        // Nút chính ở đáy nằm trọn trong màn.
+        final main = find.byKey(const Key('btn-submit'));
+        if (main.evaluate().isNotEmpty) {
+          final r = tester.getRect(main.first);
+          expect(r.bottom, lessThanOrEqualTo(640));
+          expect(r.top, greaterThanOrEqualTo(0));
+        }
+        stopTimers();
+      });
+    }
+  });
+
+  group('rc.2 E2 — chi tiết đơn ở 360x640, chữ 1,3 lần', () {
+    for (final c in [
+      ('chưa lấy hàng', dj(status: 'hn_accepted', actions: const ['pick_up'])),
+      ('đang chờ', dj(status: 'scheduled', roles: const ['drv_sn'])),
+      ('đã xong phần việc', dj(status: 'handed_over')),
+      ('chặng 2 đã nhận hàng', dj(leg: 2, status: 'shipped', roles: const ['drv_sn'], actions: const ['deliver'], packs: '8')),
+    ]) {
+      testWidgets(c.$1, (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await openDetail(tester, c.$2, size: const Size(360, 640));
+        expect(tester.takeException(), isNull, reason: 'tràn khung');
+        await closeAll(tester);
       });
     }
   });

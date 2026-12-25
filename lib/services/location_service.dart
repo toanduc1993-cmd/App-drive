@@ -26,9 +26,16 @@ class LocationService {
   @visibleForTesting
   static Future<void> Function(LocFail fail)? openSettingsOverride;
 
+  /// Kiểm thử giao diện: lần gọi [locate] gần nhất có được hỏi quyền hay không.
+  @visibleForTesting
+  static bool? lastAsk;
+
   static Future<({double lat, double lng})?> current() async => (await locate()).pos;
 
-  static Future<LocateResult> locate() async {
+  /// [ask] = false: chỉ kiểm lại, không hiện hộp hỏi quyền (dùng khi quay lại màn — hộp hỏi quyền đóng
+  /// cũng làm ứng dụng "quay lại", hỏi tiếp ở đó thì tài xế bị hỏi hai lần liền và Android coi là từ chối hẳn).
+  static Future<LocateResult> locate({bool ask = true}) async {
+    lastAsk = ask;
     if (locateOverride != null) return locateOverride!();
     if (currentOverride != null) {
       final p = await currentOverride!();
@@ -37,7 +44,7 @@ class LocationService {
     try {
       if (!await Geolocator.isLocationServiceEnabled()) return const LocateResult(null, LocFail.serviceOff);
       var perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
+      if (perm == LocationPermission.denied && ask) perm = await Geolocator.requestPermission();
       if (perm == LocationPermission.denied) return const LocateResult(null, LocFail.denied);
       if (perm == LocationPermission.deniedForever) return const LocateResult(null, LocFail.deniedForever);
       final p = await Geolocator.getCurrentPosition(

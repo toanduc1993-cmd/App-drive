@@ -147,7 +147,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> with Widget
   /// Quay về từ phần cài đặt (bật Định vị, cấp quyền): lấy lại vị trí ngay.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _s.lat == null && !_locating) _locate();
+    if (state == AppLifecycleState.resumed && _s.lat == null && !_locating) _locate(ask: false);
   }
 
   @override
@@ -162,8 +162,13 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> with Widget
   }
 
   /// Vị trí lấy lặng lẽ khi mở màn và gửi kèm thao tác (đợt B không hiện dòng vị trí, không hiện toạ độ).
-  Future<LocateResult> _locate() async {
-    final r = await LocationService.locate();
+  /// Đang lấy vị trí thì lần gọi sau dùng chung kết quả, không hỏi quyền lần nữa.
+  Future<LocateResult>? _locateJob;
+  Future<LocateResult> _locate({bool ask = true}) =>
+      _locateJob ??= _locateOnce(ask).whenComplete(() => _locateJob = null);
+
+  Future<LocateResult> _locateOnce(bool ask) async {
+    final r = await LocationService.locate(ask: ask);
     if (!mounted) return r;
     if (r.pos != null || _s.lat == null) {
       _s.lat = r.pos?.lat;
@@ -247,7 +252,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> with Widget
     if (f == null || !mounted) return;
     final takenAt = DateTime.now();
     // Ảnh hiện ngay, không chờ lấy vị trí (vị trí lấy tiếp ở nền, gửi kèm thao tác).
-    if (_s.lat == null && !_locating) unawaited(_locate());
+    if (_s.lat == null && !_locating) unawaited(_locate(ask: false));
     final kept = await SyncQueue.keepPhoto(f);
     if (!mounted) return;
     final local = Photo('', kind, localPath: kept, takenAt: takenAt, lat: _s.lat, lng: _s.lng);

@@ -194,13 +194,21 @@ class PhotoSlot extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
           onTap: onTake,
-          child: SizedBox(
-            height: 72,
-            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Icon(Icons.photo_camera_outlined, color: error ? AppColors.red : AppColors.ink),
-              const SizedBox(width: 10),
-              Text(label, style: AppTheme.manrope(size: 17, weight: FontWeight.w800, color: error ? AppColors.red : AppColors.ink)),
-            ]),
+          // 1.3.0+22: cao tối thiểu 72, chữ được xuống dòng (màn hẹp + chữ phóng to không tràn khung).
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 72),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Icon(Icons.photo_camera_outlined, color: error ? AppColors.red : AppColors.ink),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(label,
+                      textAlign: TextAlign.center,
+                      style: AppTheme.manrope(size: 17, weight: FontWeight.w800, color: error ? AppColors.red : AppColors.ink)),
+                ),
+              ]),
+            ),
           ),
         ),
       ),
@@ -499,13 +507,14 @@ class BottomBar extends StatelessWidget {
               key: const Key('btn-submit'),
               style: FilledButton.styleFrom(
                 minimumSize: const Size.fromHeight(kMainButtonHeight),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                 backgroundColor: danger ? const Color(0xFFB42318) : AppColors.brand,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                 textStyle: AppTheme.sora(size: 18, weight: FontWeight.w800),
               ),
               onPressed: busy ? null : onPressed,
               child: !busy
-                  ? Text(label)
+                  ? Text(label, textAlign: TextAlign.center)
                   : busyLabel == null
                       ? const SizedBox(height: 22, width: 22, child: CircularProgressIndicator(strokeWidth: 2.4))
                       : Row(mainAxisSize: MainAxisSize.min, children: [
@@ -520,13 +529,15 @@ class BottomBar extends StatelessWidget {
                 key: const Key('btn-secondary'),
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size.fromHeight(52),
+                  // Chữ xuống 2 dòng (màn hẹp, chữ phóng to) vẫn cách viền, căn giữa.
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                   side: const BorderSide(color: AppColors.inputBorder, width: 1.2),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                   foregroundColor: AppColors.ink,
                   textStyle: AppTheme.manrope(size: 17, weight: FontWeight.w800),
                 ),
                 onPressed: busy ? null : onSecondary,
-                child: Text(secondary!),
+                child: Text(secondary!, textAlign: TextAlign.center),
               ),
             ],
             if (footnote != null) ...[
@@ -787,8 +798,36 @@ class BarTitle extends StatelessWidget {
   const BarTitle(this.text, {super.key});
   final String text;
   @override
-  Widget build(BuildContext context) => Text(text, key: const Key('bar-title'), maxLines: 2, softWrap: true,
-      overflow: TextOverflow.visible, style: text.length > 22 ? AppTheme.sora(size: 17, weight: FontWeight.w800) : null);
+  Widget build(BuildContext context) {
+    final own = text.length > 22 ? AppTheme.sora(size: 17, weight: FontWeight.w800) : null;
+    return LayoutBuilder(builder: (context, box) {
+      // 1.3.0+22: màn hẹp + chữ hệ thống phóng to thì tự thu nhỏ cỡ chữ cho vừa 2 dòng — không mất chữ cuối
+      // (vd "Hẹn giờ nhận ở bến" trên màn 360 với chữ 1,3 lần, máy có hai tài khoản).
+      final base = DefaultTextStyle.of(context).style.merge(Theme.of(context).appBarTheme.titleTextStyle).merge(own);
+      final scaler = MediaQuery.textScalerOf(context);
+      var size = base.fontSize ?? 20;
+      if (box.maxWidth.isFinite) {
+        while (size > 12) {
+          final tp = TextPainter(
+              text: TextSpan(text: text, style: base.copyWith(fontSize: size)),
+              maxLines: 2,
+              textDirection: Directionality.of(context),
+              textScaler: scaler)
+            ..layout(maxWidth: box.maxWidth);
+          final fits = !tp.didExceedMaxLines && (!box.maxHeight.isFinite || tp.height <= box.maxHeight);
+          tp.dispose();
+          if (fits) break;
+          size -= 1;
+        }
+      }
+      return Text(text,
+          key: const Key('bar-title'),
+          maxLines: 2,
+          softWrap: true,
+          overflow: TextOverflow.visible,
+          style: size == base.fontSize ? own : (own ?? const TextStyle()).copyWith(fontSize: size));
+    });
+  }
 }
 
 /// Mở một màn nhập phía trên màn đang đứng. Màn nhập làm xong thì tự thay mình bằng màn "Xong" (kết quả true) — lúc đó màn
