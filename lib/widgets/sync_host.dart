@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/providers.dart';
+import '../services/count_store.dart';
 import '../services/net_monitor.dart';
 import '../services/sync_queue.dart';
 import '../theme/app_theme.dart';
@@ -33,6 +34,8 @@ class _SyncHostState extends ConsumerState<SyncHost> with WidgetsBindingObserver
       ref.invalidate(detailProvider(item.requestId));
     };
     q.addListener(_onQueue);
+    // Bản đếm dở chỉ xoá khi máy chủ đã ghi nhận thao tác gửi từ hàng đợi (đợt B, sửa lỗi A2).
+    CountStore.watchQueue();
     // Mạng yếu kéo dài → ngoại tuyến (URD 8.1): đánh giá lại định kỳ.
     _tick = Timer.periodic(const Duration(seconds: 15), (_) => NetMonitor.instance.tick());
     unawaited(q.load().then((_) => q.kick()));

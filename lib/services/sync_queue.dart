@@ -79,6 +79,22 @@ class SyncQueue extends ChangeNotifier {
   /// Gọi sau mỗi thao tác đồng bộ xong (UI làm mới dữ liệu).
   void Function(QueueItem item)? onSynced;
 
+  /// Nghe "máy chủ đã ghi nhận thao tác" ngoài giao diện — vd xoá bản đếm dở (đợt B mục 2b) chỉ khi đã ghi nhận.
+  final List<void Function(QueueItem item)> _recorded = [];
+  void addRecordedListener(void Function(QueueItem item) f) {
+    if (!_recorded.contains(f)) _recorded.add(f);
+  }
+
+  void _notifyRecorded(QueueItem item) {
+    onSynced?.call(item);
+    for (final f in List.of(_recorded)) {
+      f(item);
+    }
+  }
+
+  /// Đường dẫn ảnh trên máy mà hàng đợi còn cần (chưa gửi xong) — không được xoá.
+  Set<String> get photoPathsInUse => {for (final i in _items) for (final p in i.pendingPhotos) '${p['path']}'};
+
   List<QueueItem> get items => List.unmodifiable(_items);
   List<QueueItem> pendingFor(String account, [String? requestId]) => _items
       .where((i) => i.account == account && i.state != 'rejected' && (requestId == null || i.requestId == requestId))
@@ -152,7 +168,7 @@ class SyncQueue extends ChangeNotifier {
     try {
       await _send(item, expectedVersion: expectedVersion);
       await _remove(item);
-      onSynced?.call(item);
+      _notifyRecorded(item);
       return SubmitResult.sent;
     } on ApiException catch (e) {
       if (e.code == 'UPGRADE_REQUIRED') UpgradeGate.rejected(e.details.join(' '));
@@ -221,7 +237,7 @@ class SyncQueue extends ChangeNotifier {
       try {
         await _send(item);
         await _remove(item);
-        onSynced?.call(item);
+        _notifyRecorded(item);
       } on ApiException catch (e) {
         item.attempts++;
         item.error = e.message;

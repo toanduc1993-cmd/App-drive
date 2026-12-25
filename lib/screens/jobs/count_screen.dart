@@ -223,6 +223,12 @@ class _CountScreenState extends ConsumerState<CountScreen> {
       if (short) for (final p in _products.where((p) => p.status == CountStatus.short)) ...?_draft.shorts[p.key]?.photos,
     ];
     final local = photos.where((p) => p.isLocal && File(p.localPath!).existsSync()).toList();
+    // Hàng đợi gửi bản chép riêng của ảnh (gửi xong nó xoá bản chép) — bản đếm giữ ảnh của mình tới khi máy chủ ghi nhận,
+    // bị từ chối thì mở lại vẫn còn nguyên số, lý do, ảnh.
+    final queuePhotos = <Map<String, dynamic>>[
+      for (final p in local) {'path': await SyncQueue.keepPhoto(File(p.localPath!)), 'kind': p.kind, ...p.meta()},
+    ];
+    if (!mounted) return;
     final input = <String, dynamic>{
       'lines': countLines(d.lines, _ref, _draft),
       if (photos.any((p) => !p.isLocal)) 'photos': [for (final p in photos.where((p) => !p.isLocal)) p.toJson()],
@@ -232,11 +238,14 @@ class _CountScreenState extends ConsumerState<CountScreen> {
     try {
       final r = await ActionRunner.run(
         account: _account, d: d, action: action, title: actionSpecs[action]?.title ?? action, input: input,
-        pendingPhotos: [for (final p in local) {'path': p.localPath, 'kind': p.kind, ...p.meta()}],
+        pendingPhotos: queuePhotos,
         lat: _lat, lng: _lng, background: local.isNotEmpty,
       );
-      // Báo thiếu ở kho: giữ phần đã đếm để khi kho sửa phiếu xong chỉ còn chụp ảnh và xác nhận.
-      if (action != 'report_pickup_diff') await CountStore.clear(_account, d.job.id, widget.step);
+      // Chỉ xoá bản đếm khi máy chủ đã ghi nhận. Còn trong hàng đợi (mất mạng, ảnh đang gửi): hàng đợi gửi xong mới xoá
+      // (CountStore.watchQueue). Báo thiếu ở kho: giữ phần đã đếm để khi kho sửa phiếu xong chỉ còn chụp ảnh và xác nhận.
+      if (r.result == SubmitResult.sent && CountStore.stepOf(action) != null) {
+        await CountStore.clear(_account, d.job.id, widget.step, deletePhotos: true);
+      }
       if (!mounted) return;
       await Navigator.of(context).pushReplacement(
         MaterialPageRoute(
@@ -245,6 +254,11 @@ class _CountScreenState extends ConsumerState<CountScreen> {
         result: true,
       );
     } on ApiException catch (e) {
+      // Máy chủ từ chối ngay: hàng đợi không giữ thao tác này — bỏ bản chép ảnh của nó, bản đếm vẫn giữ ảnh gốc.
+      final inUse = SyncQueue.instance.photoPathsInUse;
+      for (final p in queuePhotos) {
+        if (!inUse.contains('${p['path']}')) File('${p['path']}').delete().then<void>((_) {}, onError: (_) {});
+      }
       // Mở khoá nút trước khi hiện khung "Vì sao / Bạn làm gì".
       if (mounted) setState(() => _busy = false);
       if (!mounted) return;

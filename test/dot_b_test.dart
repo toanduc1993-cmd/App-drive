@@ -139,7 +139,10 @@ void main() {
     tmp = Directory.systemTemp.createTempSync('xeca-form-ux');
     final shot = File('${tmp.path}/chup.jpg')..writeAsBytesSync(const [0xFF, 0xD8, 0xFF, 0xD9]);
     PhotoService.captureOverride = () async => shot;
-    SyncQueue.keepPhotoOverride = (f) async => f.path;
+    // Hàng đợi giữ bản chép riêng của ảnh (như máy thật) — chép đồng bộ để chạy được trong đồng hồ giả.
+    var copies = 0;
+    SyncQueue.keepPhotoOverride = (f) async => f.copySync('${tmp.path}/hang-doi-${copies++}.jpg').path;
+    CountStore.watchQueue();
     LocationService.currentOverride = () async => position;
     position = null;
     api = FakeApi();
@@ -431,6 +434,119 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.descendant(of: summary(), matching: find.text('Còn thiếu 2 việc: chụp ảnh hàng; gõ đủ mã 6 số.')), findsOneWidget);
       expect(server.acts, isEmpty);
+      stopTimers();
+    });
+  });
+
+  group('Sửa lỗi A2 — chỉ xoá bản đếm khi máy chủ đã ghi nhận', () {
+    http.Response refuse(String code) => http.Response(jsonEncode({'data': null, 'error': {'code': code, 'message': 'x'}, 'meta': {}}),
+        200, headers: {'content-type': 'application/json; charset=utf-8'});
+
+    /// Bản đếm đủ cả hai mặt hàng của b7() với một ảnh hàng chụp trên máy.
+    Future<(CountDraft, String)> savedDraft() async {
+      final photo = File('${tmp.path}/anh-hang.jpg')..writeAsBytesSync(const [0xFF, 0xD8, 0xFF, 0xD9]);
+      final d = b7();
+      final ref = referenceQty(actionSpecs['pick_up']!, d);
+      var draft = const CountDraft();
+      for (final p in productsOf(d.lines)) {
+        draft = markAll(draft, p, ref);
+      }
+      draft = draft.copyWith(goodsPhotos: [Photo('', 'goods', localPath: photo.path)]);
+      await CountStore.save(account, 'r1', 7, draft);
+      return (draft, photo.path);
+    }
+
+    QueueItem pickUp(String photoCopy) => QueueItem(
+        id: 'op-a2', account: account, requestId: 'r1', requestCode: 'KV1-THU-1', action: 'pick_up', title: 'Nhận hàng',
+        input: {'lines': [{'request_line': 'l1', 'qty': 200}, {'request_line': 'l2', 'qty': 60}]},
+        pendingPhotos: [{'path': photoCopy, 'kind': 'goods'}], ctx: {'op_id': 'op-a2'}, createdAt: DateTime(2026, 12, 25, 8));
+
+    test('mất mạng: vào hàng đợi thì giữ bản đếm và ảnh; dọn bản đếm không xoá; máy chủ ghi nhận mới xoá', () async {
+      await container.read(sessionProvider.notifier).login(account, 'pw');
+      final (_, photo) = await savedDraft();
+      final copy = await SyncQueue.keepPhoto(File(photo));
+      await SyncQueue.instance.enqueue(pickUp(copy));
+      await SyncQueue.instance.kick();
+      expect(SyncQueue.instance.pendingFor(account), hasLength(1), reason: 'mất mạng: còn trong hàng đợi');
+      expect(server.acts, isEmpty);
+      expect(await CountStore.load(account, 'r1', 7), isNotNull, reason: 'chưa ghi nhận thì không xoá bản đếm');
+      // Danh sách việc (đã áp trước trạng thái "đã nhận hàng") dọn bản đếm: đơn còn trong hàng đợi → giữ.
+      await CountStore.prune(account, {'r1': 'picked_up'});
+      expect(await CountStore.load(account, 'r1', 7), isNotNull);
+      expect(File(photo).existsSync() && File(copy).existsSync(), isTrue, reason: 'không xoá ảnh hàng đợi còn cần');
+
+      server.uploadOk = true;
+      await SyncQueue.instance.kick();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(server.acts.single[1], 'pick_up');
+      expect(await CountStore.load(account, 'r1', 7), isNull, reason: 'máy chủ đã ghi nhận → xoá bản đếm');
+      expect(File(photo).existsSync() || File(copy).existsSync(), isFalse, reason: 'xoá cả ảnh của bản đếm và bản chép');
+      stopTimers();
+    });
+
+    test('ảnh đang tải rồi bị từ chối: bản đếm còn nguyên số, lý do, ảnh; dọn bản đếm không xoá', () async {
+      await container.read(sessionProvider.notifier).login(account, 'pw');
+      final d = b7();
+      final ref = referenceQty(actionSpecs['pick_up']!, d);
+      final damage = File('${tmp.path}/anh-thieu.jpg')..writeAsBytesSync(const [0xFF, 0xD8, 0xFF, 0xD9]);
+      final p = productsOf(d.lines).first;
+      final draft = markShort(const CountDraft(), p, ref, {'l1': 198},
+          ShortInfo(chip: 'Hàng vỡ, móp', note: 'móp 2 can', photos: [Photo('', 'damage', localPath: damage.path)]));
+      await CountStore.save(account, 'r1', 9, draft);
+      server.uploadOk = true;
+      server.onAct = (_) => refuse('INVALID_TRANSITION');
+      final copy = await SyncQueue.keepPhoto(damage);
+      await SyncQueue.instance.enqueue(QueueItem(
+          id: 'op-a2r', account: account, requestId: 'r1', requestCode: 'KV1-THU-1', action: 'receive_handover', title: 'Nhận hàng',
+          input: {'lines': countLines(d.lines, ref, draft), 'handover_code': '123456'},
+          pendingPhotos: [{'path': copy, 'kind': 'damage'}], ctx: {'op_id': 'op-a2r'}, createdAt: DateTime(2026, 12, 25, 8)));
+      await SyncQueue.instance.kick();
+      expect(server.uploads, 1, reason: 'ảnh đã tải lên');
+      expect(SyncQueue.instance.rejectedFor(account).single.action, 'receive_handover');
+
+      await CountStore.prune(account, {'r1': 'handed_over'});
+      final back = (await CountStore.load(account, 'r1', 9))!;
+      expect(back.lines['l1']!.counted, 198);
+      expect(back.shorts[productKey(p)]!.chip, 'Hàng vỡ, móp');
+      expect(back.shorts[productKey(p)]!.note, 'móp 2 can');
+      expect(back.shorts[productKey(p)]!.photos.single.localPath, damage.path);
+      expect(damage.existsSync(), isTrue, reason: 'ảnh của bản đếm còn để gửi lại');
+      stopTimers();
+    });
+
+    test('dọn bản đếm không bao giờ xoá tệp ảnh mà hàng đợi còn cần', () async {
+      await container.read(sessionProvider.notifier).login(account, 'pw');
+      final shared = File('${tmp.path}/chung.jpg')..writeAsBytesSync(const [0xFF, 0xD8, 0xFF, 0xD9]);
+      await CountStore.save(account, 'r9', 7, CountDraft(goodsPhotos: [Photo('', 'goods', localPath: shared.path)]));
+      await SyncQueue.instance.enqueue(QueueItem(
+          id: 'op-x', account: account, requestId: 'r8', requestCode: 'KV1-THU-8', action: 'pick_up', title: 'x', input: {},
+          pendingPhotos: [{'path': shared.path, 'kind': 'goods'}], ctx: {'op_id': 'op-x'}, createdAt: DateTime(2026, 12, 25, 8)));
+      await CountStore.prune(account, {'r9': 'picked_up'});
+      expect(await CountStore.load(account, 'r9', 7), isNull, reason: 'đơn r9 đã qua bước đếm');
+      expect(shared.existsSync(), isTrue, reason: 'tệp hàng đợi của đơn r8 còn cần');
+      await SyncQueue.instance.kick(); // chờ lượt gửi nền (mất mạng) xong trước khi dọn thư mục tạm
+      stopTimers();
+    });
+
+    testWidgets('màn đếm: ảnh còn đang tải khi bấm (vào hàng đợi) → màn "Xong" nhưng bản đếm còn nguyên', (tester) async {
+      api = FakeApi(hold: Completer<void>());
+      await openScreen(tester, () => CountScreen(step: 7, detail: b7()), size: const Size(400, 900));
+      await tester.tap(find.byKey(const Key('count-ok-NRC36')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('count-ok-ST900')));
+      await tester.tap(find.byKey(const Key('count-ok-ST900')));
+      await tester.pumpAndSettle();
+      await tapReal(tester, find.byKey(const Key('photo-goods')));
+      await tapReal(tester, submit());
+      expect(find.byKey(const Key('done-title')), findsOneWidget);
+      expect(SyncQueue.instance.items.single.action, 'pick_up');
+      final kept = await CountStore.load(account, 'r1', 7);
+      expect(kept, isNotNull, reason: 'chưa ghi nhận thì giữ bản đếm');
+      expect(kept!.lines.values.every((l) => l.counted == l.expected), isTrue);
+      final local = kept.goodsPhotos.single.localPath!;
+      final queued = '${SyncQueue.instance.items.single.pendingPhotos.single['path']}';
+      expect(queued, isNot(local), reason: 'hàng đợi gửi bản chép riêng, không xoá ảnh của bản đếm');
+      expect(File(local).existsSync(), isTrue);
       stopTimers();
     });
   });
