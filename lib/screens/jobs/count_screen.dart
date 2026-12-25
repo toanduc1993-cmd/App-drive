@@ -424,8 +424,7 @@ class _CountScreenState extends ConsumerState<CountScreen> {
   Future<void> _refuse() async {
     final s = actionSpecs['refuse_handover'];
     if (s == null) return;
-    final done = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => ActionFormScreen(spec: s, detail: d)));
-    if (done == true && mounted) Navigator.of(context).pop(true);
+    await pushThenLeave(context, ActionFormScreen(spec: s, detail: d));
   }
 }
 

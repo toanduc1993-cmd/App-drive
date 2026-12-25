@@ -24,6 +24,7 @@ import 'package:xeca_driver/models/count_state.dart';
 import 'package:xeca_driver/models/job_view.dart';
 import 'package:xeca_driver/models/server_errors.dart';
 import 'package:xeca_driver/screens/jobs/count_screen.dart';
+import 'package:xeca_driver/screens/jobs/done_screen.dart';
 import 'package:xeca_driver/screens/jobs/job_detail_screen.dart';
 import 'package:xeca_driver/screens/jobs/step_screens.dart';
 import 'package:xeca_driver/services/count_store.dart';
@@ -748,6 +749,27 @@ void main() {
       stopTimers();
     });
 
+    testWidgets('lối rẽ qua màn nhập (về kho bị đòi lý do vị trí): gửi lại được thì còn màn "Xong", không quay về màn cũ', (tester) async {
+      server.detail = {...detailJson(status: 'in_transit', actions: const ['request_stock_in']), 'roles': ['drv_sn']};
+      server.onAct = (args) => (args.length > 2 && args[2] is Map && (args[2] as Map)['reason'] != null)
+          ? ok({'status': 'ok'})
+          : http.Response(
+              jsonEncode({'data': null, 'error': {'code': 'EXECUTE_ERROR', 'message': 'VALIDATION',
+                'details': ['Vị trí cách Kho Nghi Lộc 244900 m (> 500 m): phải ghi lý do']}, 'meta': {}}),
+              200, headers: {'content-type': 'application/json; charset=utf-8'});
+      final d = RequestDetail.fromJson(server.detail!);
+      await openScreen(tester, () => TransitScreen(detail: d), size: const Size(400, 900));
+      await tester.tap(find.text('Đã về tới kho, báo kho nhập hàng'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ActionFormScreen), findsOneWidget, reason: 'máy chủ đòi lý do → mở phần lý do');
+      await tester.tap(find.text('Đã tới kho, máy báo sai vị trí'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Gửi lại'));
+      await tester.pumpAndSettle();
+      expect(find.byType(DoneScreen), findsOneWidget, reason: 'màn "Xong" không bị đóng');
+      expect(find.byType(TransitScreen, skipOffstage: false), findsNothing, reason: 'màn cũ đã rút khỏi ngăn');
+      stopTimers();
+    });
   });
 
   group('Đợt B — gộp hai thao tác (nhận phiếu + nhận hàng xuất kho; về kho)', () {

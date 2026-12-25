@@ -105,8 +105,7 @@ class _AcceptScreenState extends ConsumerState<AcceptScreen> {
   Future<void> _decline() async {
     final s = actionSpecs['decline_hn'];
     if (s == null) return;
-    final done = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => ActionFormScreen(spec: s, detail: widget.detail)));
-    if (done == true && mounted) Navigator.of(context).pop(true);
+    await pushThenLeave(context, ActionFormScreen(spec: s, detail: widget.detail));
   }
 
   @override
@@ -444,9 +443,7 @@ class _TransitScreenState extends ConsumerState<TransitScreen> {
       // Máy chủ đòi lý do vì vị trí → mở phần lý do (bước 10 nếu đã gửi thì đã được ghi nhận).
       final reason = e.details.map((m) => serverIssueFor(m, d)).where((i) => i.field == F.reason).toList();
       if (reason.isNotEmpty && actionSpecs['request_stock_in'] != null) {
-        final done = await Navigator.of(context).push<bool>(MaterialPageRoute(
-            builder: (_) => ActionFormScreen(spec: actionSpecs['request_stock_in']!, detail: d, initialIssues: reason)));
-        if (done == true && mounted) Navigator.of(context).pop(true);
+        await pushThenLeave(context, ActionFormScreen(spec: actionSpecs['request_stock_in']!, detail: d, initialIssues: reason));
         return;
       }
       if (await handleRunError(context, e) && mounted) Navigator.of(context).pop(true);

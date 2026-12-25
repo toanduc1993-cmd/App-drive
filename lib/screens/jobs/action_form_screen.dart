@@ -342,14 +342,14 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
   }
 
   Future<void> _goReportShortage() async {
-    final done = await Navigator.of(context).push<bool>(MaterialPageRoute(
-      builder: (_) => ActionFormScreen(
+    await pushThenLeave(
+      context,
+      ActionFormScreen(
         spec: actionSpecs['report_pickup_diff']!,
         detail: d,
         initialLines: {for (final e in _s.lines.entries) e.key: LineEntry(e.value.qty, e.value.reason)},
       ),
-    ));
-    if (done == true && mounted) Navigator.of(context).pop(true);
+    );
   }
 
   // ── Hẹn giờ (bước 4) ────────────────────────────────────────────────────────
@@ -585,8 +585,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
     final next = spec.name == 'receive_handover' ? 'refuse_handover' : 'delivery_failed';
     final s = actionSpecs[next];
     if (s == null) return;
-    final done = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => ActionFormScreen(spec: s, detail: d)));
-    if (done == true && mounted) Navigator.of(context).pop(true);
+    await pushThenLeave(context, ActionFormScreen(spec: s, detail: d));
   }
 
   String get _tail => splitCode(d.job.code).tail;

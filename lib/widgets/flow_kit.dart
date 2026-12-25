@@ -578,3 +578,17 @@ class BarTitle extends StatelessWidget {
   Widget build(BuildContext context) => Text(text, key: const Key('bar-title'), maxLines: 2, softWrap: true,
       overflow: TextOverflow.visible, style: text.length > 22 ? AppTheme.sora(size: 17, weight: FontWeight.w800) : null);
 }
+
+/// Mở một màn nhập phía trên màn đang đứng. Màn nhập làm xong thì tự thay mình bằng màn "Xong" (kết quả true) — lúc đó màn
+/// đang đứng rút khỏi ngăn (nằm dưới màn "Xong"), để "Về danh sách việc" không quay lại màn cũ. Không dùng pop: pop sẽ đóng
+/// chính màn "Xong".
+Future<void> pushThenLeave(BuildContext context, Widget screen) async {
+  final self = ModalRoute.of(context);
+  final done = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => screen));
+  if (done != true || !context.mounted || self == null || !self.isActive) return;
+  if (self.isCurrent) {
+    Navigator.of(context).pop(true);
+  } else {
+    Navigator.of(context).removeRoute(self, true);
+  }
+}
