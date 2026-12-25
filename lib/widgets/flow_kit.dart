@@ -1,9 +1,16 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/models.dart';
 import '../models/server_errors.dart';
+import '../screens/jobs/photo_viewer.dart';
+import '../screens/jobs/urls.dart';
+import '../services/location_service.dart';
 import '../services/net_monitor.dart';
+import '../services/photo_service.dart';
 import '../theme/app_theme.dart';
 
 /// Đợt B — các mảnh giao diện dùng chung cho màn việc (bản phác `_xem-thu/giao-dien-dot-B`).
@@ -273,7 +280,18 @@ class _CodeInputState extends State<CodeInput> {
   final _ctl = TextEditingController();
   final _focus = FocusNode();
   @override
+  void initState() {
+    super.initState();
+    _focus.addListener(_onFocus);
+  }
+
+  void _onFocus() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
+    _focus.removeListener(_onFocus);
     _ctl.dispose();
     _focus.dispose();
     super.dispose();
@@ -282,6 +300,9 @@ class _CodeInputState extends State<CodeInput> {
   @override
   Widget build(BuildContext context) {
     final code = _ctl.text;
+    return LayoutBuilder(builder: (context, box) {
+    // Chiều cao một ô: khi bàn phím mở, cuộn sao cho thấy trọn cả hàng ô (không chỉ chỗ con trỏ ẩn).
+    final cellH = box.maxWidth.isFinite ? (box.maxWidth - 8 * (widget.length - 1)) / widget.length / 0.85 : 80.0;
     return GestureDetector(
       onTap: () => _focus.requestFocus(),
       child: Stack(children: [
@@ -316,21 +337,24 @@ class _CodeInputState extends State<CodeInput> {
               controller: _ctl,
               focusNode: _focus,
               keyboardType: TextInputType.number,
-              maxLength: widget.length,
+              // 1.3.0+22: lọc số bằng bộ lọc của ô (không gán lại chữ trong onChanged — gán lại làm con trỏ nhảy về đầu).
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(widget.length)],
               showCursor: false,
               enableInteractiveSelection: false,
               decoration: const InputDecoration(counterText: '', border: InputBorder.none),
+              scrollPadding: EdgeInsets.fromLTRB(20, 20, 20, cellH + 24),
               onChanged: (v) {
-                final digits = v.replaceAll(RegExp(r'\D'), '');
-                if (digits != v) _ctl.text = digits;
                 setState(() {});
-                widget.onChanged(digits);
+                widget.onChanged(v);
+                // Đủ số thì tự ẩn bàn phím để thấy nút xác nhận.
+                if (v.length >= widget.length) _focus.unfocus();
               },
             ),
           ),
         ),
       ]),
     );
+    });
   }
 }
 
@@ -422,8 +446,10 @@ class OfflineStrip extends StatelessWidget {
 /// nút chính cố định cùng chỗ, cùng màu; nút phụ / lối rẽ (chữ đỏ) tuỳ màn.
 class BottomBar extends StatelessWidget {
   const BottomBar({super.key, required this.label, required this.onPressed, this.status, this.missing, this.busy = false,
-      this.danger = false, this.secondary, this.onSecondary, this.link, this.onLink, this.onMissingTap, this.footnote});
+      this.danger = false, this.secondary, this.onSecondary, this.link, this.onLink, this.onMissingTap, this.footnote, this.busyLabel});
   final String label;
+  /// Chữ kèm vòng quay khi đang bận ("Đang lấy vị trí…"); null = chỉ vòng quay.
+  final String? busyLabel;
   final VoidCallback? onPressed;
   /// Chữ trung tính trên nút.
   final String? status;
@@ -478,7 +504,15 @@ class BottomBar extends StatelessWidget {
                 textStyle: AppTheme.sora(size: 18, weight: FontWeight.w800),
               ),
               onPressed: busy ? null : onPressed,
-              child: busy ? const SizedBox(height: 22, width: 22, child: CircularProgressIndicator(strokeWidth: 2.4)) : Text(label),
+              child: !busy
+                  ? Text(label)
+                  : busyLabel == null
+                      ? const SizedBox(height: 22, width: 22, child: CircularProgressIndicator(strokeWidth: 2.4))
+                      : Row(mainAxisSize: MainAxisSize.min, children: [
+                          const SizedBox(height: 22, width: 22, child: CircularProgressIndicator(strokeWidth: 2.4)),
+                          const SizedBox(width: 12),
+                          Flexible(child: Text(busyLabel!, key: const Key('btn-busy-label'))),
+                        ]),
             ),
             if (secondary != null) ...[
               const SizedBox(height: 10),
@@ -505,18 +539,21 @@ class BottomBar extends StatelessWidget {
 }
 
 /// Khung "Chưa làm được bước này": Vì sao / Bạn làm gì (bản phác 3-chung-20-Empty). Trả về khi tài xế bấm "Tôi hiểu rồi".
-Future<void> showBlocked(BuildContext context, Blocked b, {String? callLabel, String? phone}) => showDialog<void>(
+/// [actionLabel] + [onAction]: nút chính của khung (ví dụ "Mở cài đặt"); bấm xong khung tự đóng.
+Future<void> showBlocked(BuildContext context, Blocked b,
+        {String? callLabel, String? phone, String? title, String? actionLabel, Future<void> Function()? onAction}) =>
+    showDialog<void>(
       context: context,
       builder: (ctx) => Dialog(
         insetPadding: const EdgeInsets.all(20),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: const BorderSide(color: AppColors.amber, width: 2)),
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: Column(key: const Key('blocked-card'), mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Row(children: [
               const Icon(Icons.warning_amber_rounded, color: Color(0xFF8A5A00), size: 28),
               const SizedBox(width: 10),
-              Expanded(child: Text('Chưa làm được bước này', style: AppTheme.sora(size: 19))),
+              Expanded(child: Text(title ?? 'Chưa làm được bước này', key: const Key('blocked-title'), style: AppTheme.sora(size: 19))),
             ]),
             const SizedBox(height: 12),
             Text.rich(TextSpan(children: [
@@ -529,12 +566,30 @@ Future<void> showBlocked(BuildContext context, Blocked b, {String? callLabel, St
               TextSpan(text: b.todo, style: AppTheme.manrope(size: 16)),
             ])),
             const SizedBox(height: 16),
-            FilledButton(
-              key: const Key('btn-understood'),
-              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(kMainButtonHeight)),
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Tôi hiểu rồi'),
-            ),
+            if (actionLabel != null && onAction != null) ...[
+              FilledButton(
+                key: const Key('btn-blocked-action'),
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(kMainButtonHeight)),
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  onAction();
+                },
+                child: Text(actionLabel),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton(
+                key: const Key('btn-understood'),
+                style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Tôi hiểu rồi'),
+              ),
+            ] else
+              FilledButton(
+                key: const Key('btn-understood'),
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(kMainButtonHeight)),
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Tôi hiểu rồi'),
+              ),
             if ((phone ?? '').isNotEmpty) ...[
               const SizedBox(height: 10),
               SmallAction(icon: Icons.call_outlined, label: callLabel ?? 'Gọi', onTap: () => callPhone(phone!)),
@@ -543,6 +598,126 @@ Future<void> showBlocked(BuildContext context, Blocked b, {String? callLabel, St
         ),
       ),
     );
+
+/// Mở máy ảnh ở mọi nút chụp (1.3.0+22). Tài xế tự bấm huỷ: trả null, không báo gì. Bị từ chối quyền: khung
+/// "Ứng dụng chưa được dùng máy ảnh" có nút "Mở cài đặt". Lỗi khác của máy ảnh: khung Vì sao / Bạn làm gì.
+Future<File?> capturePhoto(BuildContext context) async {
+  try {
+    return await PhotoService.capture();
+  } on CameraProblem catch (e) {
+    if (!context.mounted) return null;
+    if (e.denied) {
+      await showBlocked(
+        context,
+        const Blocked('điện thoại đang chặn ứng dụng dùng máy ảnh.',
+            'bấm "Mở cài đặt", vào phần Quyền, cho phép Máy ảnh, rồi quay lại bấm chụp.'),
+        title: 'Ứng dụng chưa được dùng máy ảnh',
+        actionLabel: 'Mở cài đặt',
+        onAction: PhotoService.openSettings,
+      );
+    } else {
+      await showBlocked(
+        context,
+        const Blocked('máy ảnh của điện thoại chưa mở được.',
+            'tắt các ứng dụng khác đang dùng máy ảnh rồi bấm chụp lại; vẫn không được thì khởi động lại điện thoại.'),
+        title: 'Chưa mở được máy ảnh',
+      );
+    }
+    return null;
+  }
+}
+
+/// Khung báo chưa lấy được vị trí (1.3.0+22), có nút "Mở cài đặt định vị". Không hiện toạ độ.
+Future<void> showNoLocation(BuildContext context, LocFail fail) => showBlocked(
+      context,
+      switch (fail) {
+        LocFail.serviceOff => const Blocked('Định vị trên điện thoại đang tắt.',
+            'bấm "Mở cài đặt định vị", bật Định vị, quay lại ứng dụng rồi bấm lại nút.'),
+        LocFail.denied || LocFail.deniedForever => const Blocked('điện thoại đang chặn ứng dụng dùng vị trí.',
+            'bấm "Mở cài đặt định vị", vào phần Quyền, cho phép Vị trí, quay lại ứng dụng rồi bấm lại nút.'),
+        LocFail.timeout => const Blocked('máy chưa bắt được vị trí (trong nhà kín hoặc sóng yếu).',
+            'ra chỗ thoáng, chờ vài giây rồi bấm lại nút.'),
+      },
+      title: 'Máy chưa lấy được vị trí',
+      actionLabel: 'Mở cài đặt định vị',
+      onAction: () => LocationService.openSettings(fail),
+    );
+
+/// Hỏi trước khi rời màn đã nhập dở (1.3.0+22). Trả true khi tài xế chọn "Bỏ".
+Future<bool> confirmDiscard(BuildContext context) async {
+  final r = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      key: const Key('discard-dialog'),
+      title: Text('Bỏ phần đã nhập?', style: AppTheme.sora(size: 19)),
+      content: Text('Những gì bạn vừa nhập và ảnh vừa chụp ở màn này sẽ mất.', style: AppTheme.manrope(size: 16)),
+      actions: [
+        TextButton(key: const Key('btn-discard'), onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Bỏ')),
+        FilledButton(key: const Key('btn-stay'), onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Ở lại')),
+      ],
+    ),
+  );
+  return r ?? false;
+}
+
+/// Ảnh nhỏ của các ảnh đã chụp (1.3.0+22): bấm ảnh xem to, dấu × để xoá. Dùng chung cho màn đếm, Ghi hàng thiếu, giao bưu điện.
+class PhotoThumbs extends StatelessWidget {
+  const PhotoThumbs({super.key, required this.photos, required this.onRemove, this.title = 'Ảnh đã chụp'});
+  final List<Photo> photos;
+  final ValueChanged<Photo> onRemove;
+  final String title;
+
+  /// Ảnh nhỏ 84 điểm; dấu × chiếm góc 40 điểm — chạm giữa ảnh là xem to, không xoá nhầm.
+  static const _size = 84.0;
+
+  @override
+  Widget build(BuildContext context) {
+    if (photos.isEmpty) return const SizedBox.shrink();
+    Widget blank() => Container(width: _size, height: _size, color: AppColors.tintGrey);
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final (i, p) in photos.indexed)
+          Stack(key: Key('thumb-$i'), children: [
+            GestureDetector(
+              key: Key('thumb-open-$i'),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => PhotoViewer(file: p.isLocal ? p.localPath : null, url: p.isLocal ? null : absoluteUrl(p.url), title: title))),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: p.isLocal
+                    ? Image.file(File(p.localPath!), width: _size, height: _size, fit: BoxFit.cover, errorBuilder: (_, __, ___) => blank())
+                    : Image.network(absoluteUrl(p.url), width: _size, height: _size, fit: BoxFit.cover, errorBuilder: (_, __, ___) => blank()),
+              ),
+            ),
+            Positioned(
+              right: 0,
+              top: 0,
+              child: Semantics(
+                button: true,
+                label: 'Xoá ảnh',
+                child: InkWell(
+                  key: Key('thumb-remove-$i'),
+                  onTap: () => onRemove(p),
+                  child: const SizedBox(
+                    width: 40,
+                    height: 40,
+                    child: Align(
+                      alignment: Alignment.topRight,
+                      child: CircleAvatar(radius: 13, backgroundColor: Colors.black54, child: Icon(Icons.close, size: 15, color: Colors.white)),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ]),
+      ]),
+    );
+  }
+}
+
+/// Câu báo đã đủ ảnh — báo ngay lúc bấm chụp.
+String photoLimitNote() => 'Đã đủ ${PhotoService.maxPerAction} ảnh — bấm dấu × trên ảnh để xoá bớt rồi chụp thêm';
 
 /// Dòng hàng gọn: tên bên trái, số + đơn vị bên phải.
 class GoodsRow extends StatelessWidget {

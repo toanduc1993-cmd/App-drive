@@ -120,6 +120,7 @@ class _CountScreenState extends ConsumerState<CountScreen> {
         action: _atBus ? 'receive_handover' : 'report_pickup_diff',
         counted: {for (final l in p.product.lots) if (_draft.lines[l.id] != null) l.id: _draft.lines[l.id]!.counted},
         info: _draft.shorts[p.key],
+        otherPhotos: _actionPhotos(exceptShort: p.key).length,
       ),
     ));
     if (r == null || !mounted) return;
@@ -134,14 +135,35 @@ class _CountScreenState extends ConsumerState<CountScreen> {
 
   // ── Ảnh ─────────────────────────────────────────────────────────────────────
 
+  /// Ảnh sẽ gửi kèm thao tác này (giống phần gửi ở [_submit]): tính chung tối đa 10 ảnh.
+  List<Photo> _actionPhotos({String? exceptShort}) {
+    final pickupShort = !_atBus && _anyShort;
+    return [
+      if (!pickupShort) ..._draft.goodsPhotos,
+      for (final p in _products.where((p) => p.status == CountStatus.short && p.key != exceptShort)) ...?_draft.shorts[p.key]?.photos,
+    ];
+  }
+
   Future<void> _takeGoods() async {
-    final f = await PhotoService.capture();
+    if (_actionPhotos().length >= PhotoService.maxPerAction) {
+      TopNotice.show(photoLimitNote(), color: AppColors.red);
+      return;
+    }
+    final f = await capturePhoto(context);
     if (f == null || !mounted) return;
     final kept = await SyncQueue.keepPhoto(f);
     if (!mounted) return;
     final p = Photo('', 'goods', localPath: kept, takenAt: DateTime.now(), lat: _lat, lng: _lng);
     _update(_draft.copyWith(goodsPhotos: [..._draft.goodsPhotos, p]));
     unawaited(_upload(p));
+  }
+
+  void _removeGoods(Photo p) {
+    _update(_draft.copyWith(goodsPhotos: [for (final x in _draft.goodsPhotos) if (!identical(x, p)) x]));
+    final path = p.localPath;
+    if (path != null && !SyncQueue.instance.photoPathsInUse.contains(path)) {
+      unawaited(File(path).delete().then<void>((_) {}, onError: (_) {}));
+    }
   }
 
   /// Gửi ảnh ở nền; xong thì thay đường dẫn trên máy bằng địa chỉ trên máy chủ (bản lưu cập nhật theo).
@@ -175,6 +197,10 @@ class _CountScreenState extends ConsumerState<CountScreen> {
 
   Map<String?, String> _check() {
     final out = <String?, String>{};
+    final n = _actionPhotos().length;
+    if (n > PhotoService.maxPerAction) {
+      out['photos'] = 'Đang có $n ảnh, chỉ được ${PhotoService.maxPerAction} — bấm dấu × trên ảnh để xoá bớt';
+    }
     if (!_atBus && _anyShort) return out;
     if (_draft.goodsPhotos.isEmpty) out['photo:goods'] = 'Chưa có ảnh hàng. Bấm nút trên để chụp.';
     if (_atBus) {
@@ -191,12 +217,13 @@ class _CountScreenState extends ConsumerState<CountScreen> {
 
   String _task(String? field) => switch (field) {
         'photo:goods' => 'chụp ảnh hàng',
+        'photos' => 'xoá bớt ảnh',
         'code' => 'gõ đủ mã 6 số',
         _ => '',
       };
 
   void _scrollTo(String? field) {
-    final c = (field == 'code' ? _codeKey : field == 'photo:goods' ? _photoKey : _topKey).currentContext;
+    final c = (field == 'code' ? _codeKey : field == 'photo:goods' || field == 'photos' ? _photoKey : _topKey).currentContext;
     if (c != null) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 300), alignment: 0.1);
   }
 
@@ -332,6 +359,7 @@ class _CountScreenState extends ConsumerState<CountScreen> {
                 style: AppTheme.manrope(size: 16, color: const Color(0xFF7A4A00))),
           ]),
         ),
+        if (errs['photos'] != null) _ErrText(errs['photos']!),
       ],
       if (allCounted && (_atBus || shorts.isEmpty)) ...[
         StepTitle(_atBus ? 'Chụp ảnh hàng' : 'Chụp ảnh hàng trên xe'),
@@ -347,6 +375,8 @@ class _CountScreenState extends ConsumerState<CountScreen> {
               onTake: _takeGoods,
             ),
             if (errs['photo:goods'] != null) _ErrText(errs['photo:goods']!),
+            PhotoThumbs(photos: _draft.goodsPhotos, onRemove: _removeGoods, title: 'Ảnh hàng'),
+            if (errs['photos'] != null) _ErrText(errs['photos']!),
           ]),
         ),
         if (!_atBus && d.doc('tokhai')?.status == 'issued')
@@ -636,7 +666,10 @@ class ShortageResult {
 /// Một mặt hàng thiếu: lô nào thiếu (chỉ một lô thì bỏ câu này), số đếm được, lý do bằng nút, ảnh chỗ thiếu.
 /// Nhiều lô cùng thiếu thì chọn từng lô và ghi số của lô đó.
 class ShortageScreen extends StatefulWidget {
-  const ShortageScreen({super.key, required this.product, required this.ref, required this.action, this.counted = const {}, this.info});
+  const ShortageScreen(
+      {super.key, required this.product, required this.ref, required this.action, this.counted = const {}, this.info, this.otherPhotos = 0});
+  /// Số ảnh khác của cùng thao tác (ảnh hàng, ảnh của mặt hàng thiếu khác): tính chung tối đa 10 ảnh.
+  final int otherPhotos;
   final Product product;
   final Map<String, num> ref;
   /// Để chọn bộ lý do ('report_pickup_diff' ở kho, 'receive_handover' ở bến).
@@ -685,6 +718,8 @@ class _ShortageScreenState extends State<ShortageScreen> {
     }
     if (_chip == null) out['reason'] = 'Chưa chọn lý do — bấm một lý do ở trên';
     if (_photos.isEmpty) out['photo'] = 'Chưa có ảnh chỗ thiếu. Bấm nút trên để chụp.';
+    final n = _photos.length + widget.otherPhotos;
+    if (n > PhotoService.maxPerAction) out['photo'] = 'Đang có $n ảnh, chỉ được ${PhotoService.maxPerAction} — bấm dấu × trên ảnh để xoá bớt';
     return out;
   }
 
@@ -697,15 +732,32 @@ class _ShortageScreenState extends State<ShortageScreen> {
     });
   }
 
+  double? _lat, _lng;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(LocationService.current().then((p) {
+      _lat = p?.lat;
+      _lng = p?.lng;
+    }));
+  }
+
   Future<void> _take() async {
-    final f = await PhotoService.capture();
+    if (_photos.length + widget.otherPhotos >= PhotoService.maxPerAction) {
+      TopNotice.show(photoLimitNote(), color: AppColors.red);
+      return;
+    }
+    final f = await capturePhoto(context);
     if (f == null || !mounted) return;
+    final takenAt = DateTime.now();
     final kept = await SyncQueue.keepPhoto(f);
     if (!mounted) return;
-    final pos = await LocationService.current();
-    if (!mounted) return;
-    setState(() => _photos = [..._photos, Photo('', 'damage', localPath: kept, takenAt: DateTime.now(), lat: pos?.lat, lng: pos?.lng)]);
+    // Ảnh hiện ngay sau khi chụp, không chờ lấy vị trí (vị trí đã lấy sẵn ở nền khi mở màn).
+    setState(() => _photos = [..._photos, Photo('', 'damage', localPath: kept, takenAt: takenAt, lat: _lat, lng: _lng)]);
   }
+
+  void _remove(Photo p) => setState(() => _photos = [for (final x in _photos) if (!identical(x, p)) x]);
 
   void _save() {
     final errs = _check();
@@ -816,6 +868,7 @@ class _ShortageScreenState extends State<ShortageScreen> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             PhotoSlot(key: const Key('photo-damage'), label: 'Chụp ảnh chỗ thiếu', count: _photos.length, error: errs.containsKey('photo'), onTake: _take),
             if (errs['photo'] != null) _ErrText(errs['photo']!),
+            PhotoThumbs(photos: _photos, onRemove: _remove, title: 'Ảnh chỗ thiếu'),
           ]),
         ),
       ]),

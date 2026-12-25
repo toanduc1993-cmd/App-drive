@@ -353,7 +353,7 @@ List<FormIssue> checkForm(ActionSpec spec, RequestDetail d, ActionFormState s) {
     add(F.photo('damage'), 'Có dòng thiếu / lệch — bấm "${photoKindLabel['damage']}" để chụp ít nhất 1 tấm');
   }
   if (spec.gps == Need.required && (s.lat == null || s.lng == null)) {
-    add(null, 'Máy chưa lấy được vị trí — bật Định vị trên điện thoại rồi bấm lại nút');
+    add(F.gps, 'Máy chưa lấy được vị trí — bật Định vị trên điện thoại rồi bấm lại nút');
   }
   return out;
 }

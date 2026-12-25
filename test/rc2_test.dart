@@ -1,0 +1,650 @@
+// 1.3.0+22 (rc.2) — sửa tiếp trên giao diện mới theo khối lệnh rc.2 của anh Toàn: mỗi nhóm A, B, C, D một nhóm kiểm thử.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:xeca_driver/config/app_config.dart';
+import 'package:xeca_driver/models/action_spec.dart';
+import 'package:xeca_driver/models/count_state.dart';
+import 'package:xeca_driver/models/job_view.dart';
+import 'package:xeca_driver/screens/jobs/count_screen.dart';
+import 'package:xeca_driver/services/count_store.dart';
+import 'package:xeca_driver/models/models.dart';
+import 'package:xeca_driver/providers/providers.dart';
+import 'package:xeca_driver/providers/session_provider.dart';
+import 'package:xeca_driver/screens/jobs/action_form_screen.dart';
+import 'package:xeca_driver/services/api_client.dart';
+import 'package:xeca_driver/services/location_service.dart';
+import 'package:xeca_driver/services/photo_service.dart';
+import 'package:xeca_driver/services/sync_queue.dart';
+import 'package:xeca_driver/services/xeca_api.dart';
+import 'package:xeca_driver/widgets/top_notice.dart';
+import 'package:xeca_driver/widgets/keyboard_host.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+const account = 'taixe.thu';
+const tokhai = {'kind': 'tokhai', 'no': 'TK-KV1-THU', 'status': 'issued', 'step': 7};
+
+Map<String, dynamic> detailJson({
+  String status = 'awaiting_handover',
+  List<String> actions = const ['receive_handover'],
+  List<Map> documents = const [tokhai],
+}) =>
+    {
+      'request': {'id': 'r1', 'code': 'KV1-THU-1', 'leg': 1, 'status': status, 'version': 4, 'meta': {}},
+      'hub': {'code': 'SN', 'name': 'Sao Nghệ', 'partner': 'Sao Nghệ'},
+      'lines': [
+        {'id': 'l1', 'product_code': 'NRC36', 'product_name': 'Nước rửa chén 3,6kg', 'unit': 'can', 'qty': 200, 'lot': '0516B'},
+        {'id': 'l2', 'product_code': 'ST900', 'product_name': 'Sữa tắm 900ml', 'unit': 'chai', 'qty': 60, 'lot': '0707B'},
+      ],
+      'checkpoints': [
+        {'step': 7, 'action': 'lilog_shipped', 'actor': 'svc-xeca'},
+        if (status != 'hn_accepted')
+          {'step': 7, 'action': 'pick_up', 'actor': 'taixe.xeca', 'lines': [
+            {'request_line': 'l1', 'qty': 200}, {'request_line': 'l2', 'qty': 60},
+          ]},
+      ],
+      'documents': documents,
+      'driver_actions': actions,
+    };
+
+RequestDetail detail({String status = 'awaiting_handover', List<String> actions = const ['receive_handover'],
+        List<Map> documents = const [tokhai]}) =>
+    RequestDetail.fromJson(detailJson(status: status, actions: actions, documents: documents));
+
+RequestDetail b7() => detail(status: 'hn_accepted', actions: const ['pick_up', 'report_pickup_diff']);
+
+http.Response ok(Object data) => http.Response(jsonEncode({'data': data, 'error': null, 'meta': {}}), 200,
+    headers: {'content-type': 'application/json; charset=utf-8'});
+
+/// Máy chủ giả: đăng nhập, hồ sơ, thao tác (trả lời tuỳ ca), tải ảnh (mặc định mất mạng).
+class FakeServer {
+  http.Response Function(List<dynamic> args)? onAct;
+  final acts = <List<dynamic>>[];
+  bool uploadOk = false; // false: mất mạng khi tải ảnh
+  Map<String, dynamic>? detail; // chi tiết đơn máy chủ trả (đổi được giữa chừng)
+  List<Map<String, dynamic>>? myJobs; // danh sách việc máy chủ trả
+  int uploads = 0;
+
+  Future<http.Response> handle(http.BaseRequest req) async {
+    final path = req.url.path;
+    final exp = DateTime.now().add(const Duration(minutes: 15)).millisecondsSinceEpoch ~/ 1000;
+    if (path.endsWith('/login')) return ok({'token': 't-$account', 'refreshToken': '$account.r1', 'exp': exp});
+    if (path.endsWith('/kv.request/me')) {
+      return ok({'username': account, 'name': 'Tài xế thử', 'is_driver': true, 'driver_types': ['xeca', '3pl']});
+    }
+    if (path.endsWith('/kv.request/act')) {
+      final args = jsonDecode((req as http.Request).body) as List;
+      acts.add(args);
+      return onAct?.call(args) ?? ok({'status': 'ok'});
+    }
+    if (path.endsWith('/kv.request/detail') && detail != null) return ok(detail!);
+    if (path.endsWith('/kv.request/my_jobs') && myJobs != null) return ok(myJobs!);
+    if (path.endsWith('/upload')) {
+      if (!uploadOk) throw const SocketException('mất mạng');
+      uploads++;
+      return http.Response(jsonEncode([{'url': '/attachments/hang-doi-$uploads.jpg'}]), 200,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+    }
+    return http.Response('not found', 404);
+  }
+}
+
+/// Lớp gọi API có phần tải ảnh điều khiển được: [hold] chưa xong thì ảnh còn "đang tải".
+class FakeApi extends XecaApi {
+  FakeApi({this.hold});
+  final Completer<void>? hold;
+  int uploads = 0;
+  @override
+  Future<List<String>> upload(List<File> files, {String? as}) async {
+    uploads++;
+    if (hold != null) await hold!.future;
+    return ['/attachments/anh-$uploads.jpg'];
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late FakeServer server;
+  late ProviderContainer container;
+  late Directory tmp;
+  late FakeApi api;
+  ({double lat, double lng})? position;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    AppConfig.init(env: Environment.dev);
+    SyncQueue.instance.resetForTest();
+    server = FakeServer();
+    ApiClient.client = MockClient(server.handle);
+    // Không đụng tệp / định vị thật: kiểm thử chạy trọn trong đồng hồ giả.
+    tmp = Directory.systemTemp.createTempSync('xeca-form-ux');
+    final shot = File('${tmp.path}/chup.jpg')..writeAsBytesSync(const [0xFF, 0xD8, 0xFF, 0xD9]);
+    PhotoService.captureOverride = () async => shot;
+    // Hàng đợi giữ bản chép riêng của ảnh (như máy thật) — chép đồng bộ để chạy được trong đồng hồ giả.
+    var copies = 0;
+    SyncQueue.keepPhotoOverride = (f) async => f.copySync('${tmp.path}/hang-doi-${copies++}.jpg').path;
+    CountStore.watchQueue();
+    LocationService.currentOverride = () async => position;
+    position = null;
+    api = FakeApi();
+    container = ProviderContainer(overrides: [xecaApiProvider.overrideWith((ref) => api)]);
+  });
+
+  tearDown(() {
+    TopNotice.hide();
+    FormFocus.requestId.value = null;
+    PhotoService.captureOverride = null;
+    SyncQueue.keepPhotoOverride = null;
+    LocationService.currentOverride = null;
+    LocationService.locateOverride = null;
+    LocationService.openSettingsOverride = null;
+    PhotoService.openSettingsOverride = null;
+    debugDefaultTargetPlatformOverride = null;
+    SyncQueue.instance.resetForTest();
+    container.dispose();
+    if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+  });
+
+  /// Dừng đồng hồ của dòng báo và hàng chờ trước khi ca kiểm thử kết thúc.
+  void stopTimers() {
+    TopNotice.hide();
+    SyncQueue.instance.resetForTest();
+  }
+
+  Finder submit() => find.byKey(const Key('btn-submit'));
+
+  /// Mở một màn bất kỳ từ màn cha (để màn đó đóng / thay được) trên màn hình nhỏ như điện thoại thấp.
+  Future<void> openScreen(WidgetTester tester, Widget Function() screen, {Size size = const Size(400, 720)}) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await container.read(sessionProvider.notifier).login(account, 'pw');
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        builder: (context, child) => KeyboardHost(child: child!),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => screen())),
+                child: const Text('mở màn'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('mở màn'));
+    await tester.pumpAndSettle();
+  }
+
+
+  // ── rc.2 nhóm A — chỗ làm tài xế kẹt ──────────────────────────────────────
+
+  RequestDetail post() => RequestDetail.fromJson({
+        'request': {'id': 'r3', 'code': 'KV2-THU-3', 'leg': 2, 'status': 'shipped', 'version': 6, 'meta': {}},
+        'hub': {'code': 'SN', 'name': 'Sao Nghệ', 'partner': 'Sao Nghệ'},
+        'lines': [{'id': 'p1', 'product_code': 'NRC36', 'product_name': 'Nước rửa chén 3,6kg', 'unit': 'can', 'qty': 60, 'lot': '0516B'}],
+        'checkpoints': [
+          {'step': 17, 'action': 'ship', 'actor': 'taixe.sn', 'lines': [{'request_line': 'p1', 'qty': 60}]},
+        ],
+        'documents': [{'kind': 'px', 'no': 'PX-78', 'status': 'received_by_driver', 'step': 17}],
+        'driver_actions': ['deliver', 'delivery_failed'],
+      });
+
+  Future<void> countAll(WidgetTester tester) async {
+    for (final k in ['NRC36', 'ST900']) {
+      await tester.ensureVisible(find.byKey(Key('count-ok-$k')));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(find.byKey(Key('count-ok-$k')));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 600));
+    }
+  }
+
+  group('rc.2 A1 — bàn phím không che nút', () {
+    testWidgets('ô mã 6 số: chỉ nhận số, con trỏ không nhảy về đầu, đủ 6 số thì tự ẩn bàn phím', (tester) async {
+      await openScreen(tester, () => CountScreen(step: 9, detail: detail()), size: const Size(400, 1400));
+      await countAll(tester);
+      final code = find.byKey(const Key('code-input'));
+      await tester.ensureVisible(code);
+      await tester.showKeyboard(code);
+      tester.testTextInput.updateEditingValue(const TextEditingValue(text: '12x', selection: TextSelection.collapsed(offset: 3)));
+      await tester.pump();
+      final ctl = tester.widget<TextField>(code).controller!;
+      expect(ctl.text, '12');
+      expect(ctl.selection.baseOffset, 2, reason: 'con trỏ ở cuối, không về đầu');
+      tester.testTextInput.updateEditingValue(const TextEditingValue(text: '123', selection: TextSelection.collapsed(offset: 3)));
+      await tester.pump();
+      expect(ctl.text, '123');
+      expect(ctl.selection.baseOffset, 3);
+      expect(tester.widget<TextField>(code).focusNode!.hasFocus, isTrue);
+      tester.testTextInput.updateEditingValue(const TextEditingValue(text: '123456', selection: TextSelection.collapsed(offset: 6)));
+      await tester.pump();
+      expect(tester.widget<TextField>(code).focusNode!.hasFocus, isFalse, reason: 'đủ 6 số thì ẩn bàn phím');
+      stopTimers();
+    });
+
+    testWidgets('chạm ra ngoài ô đang gõ thì ẩn bàn phím; chạm vào ô thì vẫn gõ tiếp', (tester) async {
+      position = (lat: 18.97, lng: 105.6);
+      await openScreen(tester, () => ActionFormScreen(spec: actionSpecs['deliver']!, detail: post()), size: const Size(400, 1400));
+      final name = find.byKey(const Key('receiver-name'));
+      await tester.tap(name);
+      await tester.pump();
+      FocusNode? focused() => FocusManager.instance.primaryFocus;
+      expect(focused()?.context?.findAncestorWidgetOfExactType<TextField>()?.key, const Key('receiver-name'));
+      await tester.tap(name);
+      await tester.pump();
+      expect(focused()?.context?.findAncestorWidgetOfExactType<TextField>()?.key, const Key('receiver-name'), reason: 'chạm vào ô thì giữ bàn phím');
+      await tester.tapAt(const Offset(390, 300));
+      await tester.pump();
+      expect(focused()?.context?.findAncestorWidgetOfExactType<TextField>(), isNull, reason: 'chạm ra ngoài thì ẩn bàn phím');
+      stopTimers();
+    });
+
+    testWidgets('kéo màn thì ẩn bàn phím', (tester) async {
+      position = (lat: 18.97, lng: 105.6);
+      await openScreen(tester, () => ActionFormScreen(spec: actionSpecs['deliver']!, detail: post()), size: const Size(400, 640));
+      await tester.ensureVisible(find.byKey(const Key('btn-all-ok')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('btn-all-ok')));
+      await tester.pumpAndSettle();
+      final name = find.byKey(const Key('receiver-name'));
+      await tester.ensureVisible(name);
+      await tester.pumpAndSettle();
+      await tester.showKeyboard(name);
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<TextField>(), isNotNull);
+      final scroll = find.byType(Scrollable).first;
+      final g = await tester.startGesture(tester.getCenter(scroll) + const Offset(0, 40));
+      await g.moveBy(const Offset(0, -60));
+      await g.moveBy(const Offset(0, -60));
+      await g.up();
+      await tester.pumpAndSettle();
+      expect(FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<TextField>(), isNull);
+      stopTimers();
+    });
+
+    testWidgets('Android: bàn phím mở thì thấy trọn cả hàng ô mã 6 số (không bị che mép dưới)', (tester) async {
+      await openScreen(tester, () => CountScreen(step: 9, detail: detail()), size: const Size(360, 640));
+      await countAll(tester);
+      final code = find.byKey(const Key('code-input'));
+      await tester.scrollUntilVisible(code, 60, scrollable: find.byType(Scrollable).first);
+      await tester.pumpAndSettle();
+      await tester.showKeyboard(code);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      final r = tester.getRect(code);
+      // Vùng nhìn thấy: trên bàn phím (640 - 300) và trừ thanh nút ở đáy nếu nút còn hiện.
+      expect(r.bottom, lessThanOrEqualTo(640 - 300 + 1));
+      expect(r.top, greaterThanOrEqualTo(0));
+      expect(r.height, greaterThan(40), reason: 'đo cả ô chứ không chỉ chỗ con trỏ');
+      // Cơ chế: vùng cần thấy khi bàn phím mở trải xuống hết chiều cao ô (con trỏ ẩn nằm ở mép trên ô).
+      expect(tester.widget<TextField>(code).scrollPadding.bottom, greaterThanOrEqualTo(r.height));
+      stopTimers();
+    });
+
+    testWidgets('iPhone: ô số có thanh "Xong" trên bàn phím, bấm "Xong" thì ẩn; Android không có thanh này', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      await openScreen(tester, () => CountScreen(step: 9, detail: detail()), size: const Size(360, 640));
+      await countAll(tester);
+      final code = find.byKey(const Key('code-input'));
+      await tester.ensureVisible(code);
+      await tester.pumpAndSettle();
+      await tester.showKeyboard(code);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('keyboard-done-bar')), findsOneWidget);
+      // Ô đang gõ vẫn nhìn thấy: nằm trên thanh "Xong" và bàn phím.
+      final r = tester.getRect(code);
+      expect(r.bottom, lessThanOrEqualTo(640 - 260 - KeyboardHost.doneBarHeight + 1));
+      expect(r.top, greaterThanOrEqualTo(0));
+      await tester.tap(find.byKey(const Key('keyboard-done')));
+      await tester.pump();
+      expect(tester.widget<TextField>(code).focusNode!.hasFocus, isFalse);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('keyboard-done-bar')), findsNothing);
+      debugDefaultTargetPlatformOverride = null;
+      stopTimers();
+    });
+
+    testWidgets('iPhone: ô chữ thường (tên người nhận) không có thanh "Xong"; Android ô số cũng không', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      position = (lat: 18.97, lng: 105.6);
+      await openScreen(tester, () => ActionFormScreen(spec: actionSpecs['deliver']!, detail: post()), size: const Size(400, 1400));
+      await tester.showKeyboard(find.byKey(const Key('receiver-name')));
+      tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('keyboard-done-bar')), findsNothing);
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      await tester.tap(find.byKey(const Key('btn-has-diff')));
+      await tester.pumpAndSettle();
+      final qty = find.byKey(const Key('qty-p1'));
+      await tester.ensureVisible(qty);
+      await tester.showKeyboard(qty);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('keyboard-done-bar')), findsNothing);
+      debugDefaultTargetPlatformOverride = null;
+      stopTimers();
+    });
+
+    testWidgets('bàn phím đang mở trên màn nhỏ: ô số lượng đang gõ vẫn nhìn thấy, ẩn bàn phím thì bấm được nút chính', (tester) async {
+      position = (lat: 18.97, lng: 105.6);
+      await openScreen(tester, () => ActionFormScreen(spec: actionSpecs['deliver']!, detail: post()), size: const Size(360, 640));
+      await tester.ensureVisible(find.byKey(const Key('btn-has-diff')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('btn-has-diff')));
+      await tester.pumpAndSettle();
+      final qty = find.byKey(const Key('qty-p1'));
+      await tester.ensureVisible(qty);
+      await tester.showKeyboard(qty);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      final r = tester.getRect(qty);
+      expect(r.bottom, lessThanOrEqualTo(640 - 280 + 1), reason: 'ô đang gõ nằm trên bàn phím');
+      await tester.tapAt(Offset(8, r.bottom + 12));
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<TextField>(), isNull);
+      expect(tester.getRect(submit()).bottom, lessThanOrEqualTo(640));
+      expect(tester.takeException(), isNull);
+      stopTimers();
+    });
+  });
+
+  group('rc.2 A2 — giao bưu điện khi chưa có vị trí', () {
+    Future<void> fill(WidgetTester tester, {String spec = 'deliver'}) async {
+      await openScreen(tester, () => ActionFormScreen(spec: actionSpecs[spec]!, detail: post()), size: const Size(400, 1400));
+      if (spec == 'deliver') {
+        await tester.tap(find.byKey(const Key('btn-all-ok')));
+        await tester.enterText(find.byKey(const Key('receiver-name')), 'chị Lan');
+        await tester.pumpAndSettle();
+      }
+    }
+
+    testWidgets('"Còn N việc" không tính "chưa có vị trí"; không hiện toạ độ', (tester) async {
+      LocationService.locateOverride = () async => const LocateResult(null, LocFail.serviceOff);
+      await fill(tester);
+      final status = find.byKey(const Key('form-status'));
+      if (status.evaluate().isNotEmpty) {
+        expect((tester.widget<Text>(status).data ?? ''), isNot(contains('vị trí')));
+      }
+      expect(find.textContaining('vị trí'), findsNothing, reason: 'trước khi bấm không nhắc vị trí');
+      expect(find.textContaining(RegExp(r'\d+\.\d{3,}')), findsNothing, reason: 'không hiện toạ độ');
+      stopTimers();
+    });
+
+    testWidgets('bấm nút: lấy lại vị trí ngay ("Đang lấy vị trí…"); được thì gửi luôn', (tester) async {
+      var calls = 0;
+      final wait = Completer<LocateResult>();
+      LocationService.locateOverride = () {
+        calls++;
+        return calls == 1 ? Future.value(const LocateResult(null, LocFail.timeout)) : wait.future;
+      };
+      await fill(tester);
+      await tester.ensureVisible(find.byKey(const Key('btn-later')));
+      await tester.tap(find.byKey(const Key('btn-later')));
+      await tester.pump();
+      expect(find.text('Đang lấy vị trí…'), findsOneWidget);
+      expect(server.acts, isEmpty);
+      await tester.tap(find.byKey(const Key('btn-later')), warnIfMissed: false);
+      await tester.pump();
+      wait.complete(const LocateResult((lat: 18.97, lng: 105.6)));
+      await tester.pumpAndSettle();
+      expect(server.acts.map((a) => a[1]), ['deliver'], reason: 'bấm nhiều lần chỉ gửi một lần');
+      expect((server.acts.single[3] as Map)['lat'], 18.97);
+      stopTimers();
+    });
+
+    for (final c in [
+      (LocFail.serviceOff, 'Định vị trên điện thoại đang tắt.'),
+      (LocFail.denied, 'điện thoại đang chặn ứng dụng dùng vị trí.'),
+    ]) {
+      testWidgets('vẫn không được (${c.$1.name}): khung Vì sao / Bạn làm gì có nút "Mở cài đặt định vị"', (tester) async {
+        LocationService.locateOverride = () async => LocateResult(null, c.$1);
+        LocFail? opened;
+        LocationService.openSettingsOverride = (f) async => opened = f;
+        await fill(tester);
+        await tester.ensureVisible(find.byKey(const Key('btn-later')));
+        await tester.tap(find.byKey(const Key('btn-later')));
+        await tester.pumpAndSettle();
+        expect(server.acts, isEmpty);
+        expect(find.text('Máy chưa lấy được vị trí'), findsOneWidget);
+        expect(find.textContaining(c.$2), findsOneWidget);
+        await tester.tap(find.text('Mở cài đặt định vị'));
+        await tester.pumpAndSettle();
+        expect(opened, c.$1);
+        stopTimers();
+      });
+    }
+
+    testWidgets('quay về từ phần cài đặt thì lấy lại vị trí; bấm lại thì gửi được', (tester) async {
+      LocationService.locateOverride = () async => const LocateResult(null, LocFail.serviceOff);
+      await fill(tester);
+      LocationService.locateOverride = () async => const LocateResult((lat: 18.97, lng: 105.6));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('btn-later')));
+      await tester.tap(find.byKey(const Key('btn-later')));
+      await tester.pumpAndSettle();
+      expect(server.acts.map((a) => a[1]), ['deliver']);
+      stopTimers();
+    });
+
+    test('máy chủ vẫn bắt buộc vị trí ở bước giao: kiểm phía ứng dụng còn nguyên', () {
+      final s = initialState(actionSpecs['deliver']!, post());
+      expect(checkForm(actionSpecs['deliver']!, post(), s).where((i) => i.field == F.gps), isNotEmpty);
+    });
+  });
+
+  group('rc.2 A3 — máy ảnh không mở được', () {
+    Future<void> tapAll(WidgetTester tester, Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    final screens = <String, Future<Finder> Function(WidgetTester)>{
+      'giao bưu điện': (tester) async {
+        position = (lat: 18.97, lng: 105.6);
+        await openScreen(tester, () => ActionFormScreen(spec: actionSpecs['deliver']!, detail: post()), size: const Size(400, 1400));
+        return find.byKey(const Key('photo-goods'));
+      },
+      'nhận hàng ở kho': (tester) async {
+        await openScreen(tester, () => CountScreen(step: 7, detail: b7()), size: const Size(400, 1400));
+        await countAll(tester);
+        return find.byKey(const Key('photo-goods'));
+      },
+      'Ghi hàng thiếu': (tester) async {
+        await openScreen(tester, () => CountScreen(step: 7, detail: b7()), size: const Size(400, 1400));
+        await tester.tap(find.byKey(const Key('count-short-NRC36')));
+        await tester.pumpAndSettle();
+        return find.byKey(const Key('photo-damage'));
+      },
+    };
+
+    for (final e in screens.entries) {
+      testWidgets('${e.key}: bị từ chối quyền → khung "Ứng dụng chưa được dùng máy ảnh" có "Mở cài đặt"; tự huỷ thì không báo', (tester) async {
+        var opened = 0;
+        PhotoService.openSettingsOverride = () async => opened++;
+        final slot = await e.value(tester);
+        PhotoService.captureOverride = () async => throw PlatformException(code: 'camera_access_denied');
+        await tapAll(tester, slot);
+        expect(find.text('Ứng dụng chưa được dùng máy ảnh'), findsOneWidget);
+        await tester.tap(find.text('Mở cài đặt'));
+        await tester.pumpAndSettle();
+        expect(opened, 1);
+        expect(find.byKey(const Key('blocked-card')), findsNothing);
+
+        PhotoService.captureOverride = () async => throw PlatformException(code: 'no_available_camera');
+        await tapAll(tester, slot);
+        expect(find.text('Chưa mở được máy ảnh'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('btn-understood')));
+        await tester.pumpAndSettle();
+
+        PhotoService.captureOverride = () async => null;
+        await tapAll(tester, slot);
+        expect(find.byKey(const Key('blocked-card')), findsNothing, reason: 'tài xế tự huỷ: không báo gì');
+        expect(TopNotice.current.value, isNull);
+        expect(find.byKey(const Key('thumb-0')), findsNothing);
+        stopTimers();
+      });
+    }
+  });
+
+  group('rc.2 A4 — ảnh nhỏ, xem to, xoá, tối đa 10 ảnh mỗi thao tác', () {
+    CountDraft counted(int photos) => CountDraft(
+          lines: const {'l1': LineCount(200, 200), 'l2': LineCount(60, 60)},
+          goodsPhotos: [for (var i = 0; i < photos; i++) Photo('/attachments/cu-$i.jpg', 'goods')],
+        );
+
+    testWidgets('màn đếm: chụp xong ảnh hiện ngay (không chờ vị trí), bấm xem to, × để xoá', (tester) async {
+      LocationService.currentOverride = () => Completer<({double lat, double lng})?>().future; // vị trí không bao giờ về
+      api = FakeApi(hold: Completer<void>()); // ảnh còn trên máy (xem to bằng tệp trên máy)
+      final png = File('${tmp.path}/anh.png')
+        ..writeAsBytesSync(base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='));
+      PhotoService.captureOverride = () async => png;
+      await openScreen(tester, () => CountScreen(step: 7, detail: b7()), size: const Size(400, 1400));
+      await countAll(tester);
+      await tester.tap(find.byKey(const Key('photo-goods')));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const Key('thumb-0')), findsOneWidget, reason: 'không chờ lấy vị trí');
+      await tester.tap(find.text('Chụp thêm'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const Key('thumb-1')), findsOneWidget);
+      Future<void> settle() async {
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+      await tester.tap(find.byKey(const Key('thumb-open-0')));
+      await settle();
+      expect(find.byKey(const Key('photo-viewer')), findsOneWidget);
+      await tester.pageBack();
+      await settle();
+      await tester.tap(find.byKey(const Key('thumb-remove-1')));
+      await settle();
+      expect(find.byKey(const Key('thumb-1')), findsNothing);
+      expect(find.byKey(const Key('thumb-0')), findsOneWidget);
+      stopTimers();
+    });
+
+    testWidgets('đủ 10 ảnh thì báo ngay lúc bấm chụp, không mở máy ảnh', (tester) async {
+      await CountStore.save(account, 'r1', 7, counted(10));
+      var shots = 0;
+      final f = File('${tmp.path}/x.jpg')..writeAsBytesSync(const [0xFF, 0xD8, 0xFF, 0xD9]);
+      PhotoService.captureOverride = () async {
+        shots++;
+        return f;
+      };
+      await openScreen(tester, () => CountScreen(step: 7, detail: b7()), size: const Size(400, 1600));
+      await tester.ensureVisible(find.text('Chụp thêm'));
+      await tester.tap(find.text('Chụp thêm'));
+      await tester.pump();
+      expect(shots, 0);
+      expect(TopNotice.current.value?.text, contains('Đã đủ 10 ảnh'));
+      stopTimers();
+    });
+
+    testWidgets('bản đếm cũ có 11 ảnh: vẫn mở, báo xoá bớt, xoá còn 10 thì gửi được', (tester) async {
+      await CountStore.save(account, 'r1', 7, counted(11));
+      await openScreen(tester, () => CountScreen(step: 7, detail: b7()), size: const Size(400, 1600));
+      expect(find.byKey(const Key('thumb-10')), findsOneWidget);
+      await tester.ensureVisible(submit());
+      await tester.tap(submit());
+      await tester.pumpAndSettle();
+      expect(server.acts, isEmpty);
+      expect(find.textContaining('Đang có 11 ảnh, chỉ được 10'), findsWidgets);
+      await tester.ensureVisible(find.byKey(const Key('thumb-remove-10')));
+      await tester.tap(find.byKey(const Key('thumb-remove-10')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(submit());
+      await tester.tap(submit());
+      await tester.pumpAndSettle();
+      expect(server.acts.map((a) => a[1]), ['pick_up']);
+      expect(((server.acts.single[2] as Map)['photos'] as List).length, 10);
+      stopTimers();
+    });
+
+    testWidgets('Ghi hàng thiếu: ảnh nhỏ có ×; tính chung với ảnh khác của thao tác (đủ 10 thì báo)', (tester) async {
+      await openScreen(
+          tester,
+          () => ShortageScreen(product: productsOf(b7().lines).first, ref: const {'l1': 200, 'l2': 60}, action: 'receive_handover', otherPhotos: 8),
+          size: const Size(400, 1400));
+      final slot = find.byKey(const Key('photo-damage'));
+      await tester.ensureVisible(slot);
+      await tester.tap(slot);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const Key('thumb-0')), findsOneWidget);
+      await tester.tap(find.text('Chụp thêm'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const Key('thumb-1')), findsOneWidget);
+      await tester.tap(find.text('Chụp thêm'));
+      await tester.pump();
+      expect(find.byKey(const Key('thumb-2')), findsNothing, reason: '8 + 2 = 10 ảnh');
+      expect(TopNotice.current.value?.text, contains('Đã đủ 10 ảnh'));
+      await tester.tap(find.byKey(const Key('thumb-remove-0')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('thumb-1')), findsNothing);
+      stopTimers();
+    });
+  });
+
+  group('rc.2 A5 — quay lại khi đã nhập thì hỏi "Bỏ phần đã nhập?"', () {
+    for (final spec in ['deliver', 'delivery_failed', 'refuse_handover']) {
+      testWidgets('$spec: chưa nhập thì quay lại luôn; đã nhập thì hỏi, "Ở lại" giữ màn, "Bỏ" thì thoát', (tester) async {
+        position = (lat: 18.97, lng: 105.6);
+        final d = spec == 'refuse_handover' ? detail(actions: const ['receive_handover', 'refuse_handover']) : post();
+        await openScreen(tester, () => ActionFormScreen(spec: actionSpecs[spec]!, detail: d), size: const Size(400, 1400));
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.text('mở màn'), findsOneWidget, reason: 'chưa nhập gì thì không hỏi');
+
+        await tester.tap(find.text('mở màn'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('reason-note')).evaluate().isNotEmpty
+            ? find.byKey(const Key('reason-note'))
+            : find.byKey(const Key('receiver-name')));
+        await tester.enterText(
+            find.byKey(const Key('reason-note')).evaluate().isNotEmpty ? find.byKey(const Key('reason-note')) : find.byKey(const Key('receiver-name')),
+            'có ghi');
+        await tester.pumpAndSettle();
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.text('Bỏ phần đã nhập?'), findsOneWidget);
+        await tester.tap(find.text('Ở lại'));
+        await tester.pumpAndSettle();
+        expect(find.text('mở màn'), findsNothing);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Bỏ'));
+        await tester.pumpAndSettle();
+        expect(find.text('mở màn'), findsOneWidget);
+        stopTimers();
+      });
+    }
+  });
+}

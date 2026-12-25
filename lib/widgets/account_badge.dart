@@ -73,10 +73,20 @@ class AccountBadge extends ConsumerWidget {
                   ),
                 ),
               ),
-              for (final t in me.driverTypes) ...[
-                const SizedBox(width: 5),
-                DriverTypeTag(type: t),
-              ],
+              // Màn hẹp (360 điểm), chữ phóng to: nhãn loại tài xế thu nhỏ lại, không tràn thanh tiêu đề.
+              if (me.driverTypes.isNotEmpty)
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      for (final t in me.driverTypes) ...[
+                        const SizedBox(width: 5),
+                        DriverTypeTag(type: t),
+                      ],
+                    ]),
+                  ),
+                ),
               if (onTap != null)
                 const Icon(
                   Icons.arrow_drop_down,

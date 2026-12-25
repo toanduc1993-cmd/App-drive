@@ -27,7 +27,6 @@ import '../../widgets/qty_field.dart';
 import '../../widgets/top_notice.dart';
 import 'done_screen.dart';
 import 'step_screens.dart' show HandoverScreen;
-import 'urls.dart';
 
 /// Màn nhập của một thao tác (đợt B — bản phác `_xem-thu/giao-dien-dot-B`): mỗi màn một việc, các việc đánh số 1, 2, 3; nút chính
 /// cố định ở đáy. Trước khi bấm chỉ ghi "Còn N việc"; bấm mà còn thiếu thì cuộn tới chỗ thiếu đầu tiên, viền đỏ, chữ đỏ ngay dưới
@@ -82,13 +81,15 @@ String _buttonOf(ActionSpec spec) => switch (spec.name) {
 final _hm = DateFormat('HH:mm');
 final _dm = DateFormat('dd/MM');
 
-class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
+class _ActionFormScreenState extends ConsumerState<ActionFormScreen> with WidgetsBindingObserver {
   late final ActionFormState _s = initialState(widget.spec, widget.detail);
   late final Map<String, num> _ref = referenceQty(widget.spec, widget.detail);
 
   /// Sinh 1 lần cho mỗi lần mở màn: bấm gửi lại (mạng chập chờn) không ghi mốc 2 lần.
   final String _opId = uuidV4();
   bool _busy = false;
+  /// Đang lấy lại vị trí khi bấm nút (giao bưu điện, không giao được): nút hiện "Đang lấy vị trí…".
+  bool _locating = false;
 
   List<FormIssue> _issues = const [];
   List<FormIssue> _serverIssues = const [];
@@ -139,11 +140,19 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
     if (spec.reason == Need.required) _showReason = true;
     // Đang ở màn nhập của đơn này: nhắc việc của đơn khác không chen vào (PushListener).
     WidgetsBinding.instance.addPostFrameCallback((_) => FormFocus.enter(d.job.id));
+    WidgetsBinding.instance.addObserver(this);
     _locate();
+  }
+
+  /// Quay về từ phần cài đặt (bật Định vị, cấp quyền): lấy lại vị trí ngay.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _s.lat == null && !_locating) _locate();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     final id = d.job.id;
     scheduleMicrotask(() => FormFocus.leave(id));
     for (final c in _qtyCtl.values) {
@@ -152,13 +161,18 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
     super.dispose();
   }
 
-  /// Vị trí lấy lặng lẽ khi mở màn và gửi kèm thao tác (đợt B không hiện dòng vị trí).
-  Future<void> _locate() async {
-    final p = await LocationService.current();
-    if (!mounted) return;
-    _s.lat = p?.lat;
-    _s.lng = p?.lng;
+  /// Vị trí lấy lặng lẽ khi mở màn và gửi kèm thao tác (đợt B không hiện dòng vị trí, không hiện toạ độ).
+  Future<LocateResult> _locate() async {
+    final r = await LocationService.locate();
+    if (!mounted) return r;
+    if (r.pos != null || _s.lat == null) {
+      _s.lat = r.pos?.lat;
+      _s.lng = r.pos?.lng;
+    }
+    return r;
   }
+
+  bool get _needGps => spec.gps == Need.required && (_s.lat == null || _s.lng == null);
 
   // ── Kiểm, báo lỗi, cuộn ─────────────────────────────────────────────────────
 
@@ -166,7 +180,9 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
   bool get _combo => deliverWithComplete(spec, d, _s);
   final String _opId2 = uuidV4();
 
-  List<FormIssue> _check({bool later = false}) => [...checkForm(spec, d, _s), if (_combo && !later) ...completeIssues(_s)];
+  /// Thiếu vị trí không tính vào "Còn N việc" (1.3.0+22): bấm nút thì ứng dụng tự lấy lại vị trí, không được mới báo.
+  List<FormIssue> _check({bool later = false}) =>
+      [...checkForm(spec, d, _s).where((i) => i.field != F.gps), if (_combo && !later) ...completeIssues(_s)];
 
   void _recheck([String? edited]) {
     if (!mounted) return;
@@ -223,14 +239,15 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
 
   Future<void> _takePhoto(String kind, {String? lineId}) async {
     if (_s.photos.length >= PhotoService.maxPerAction) {
-      setState(() => _photoNote = 'Đã đủ ${PhotoService.maxPerAction} ảnh — bấm dấu × trên ảnh để xoá bớt rồi chụp thêm');
+      setState(() => _photoNote = photoLimitNote());
+      TopNotice.show(photoLimitNote(), color: AppColors.red);
       return;
     }
-    final f = await PhotoService.capture();
+    final f = await capturePhoto(context);
     if (f == null || !mounted) return;
     final takenAt = DateTime.now();
-    if (_s.lat == null) await _locate();
-    if (!mounted) return;
+    // Ảnh hiện ngay, không chờ lấy vị trí (vị trí lấy tiếp ở nền, gửi kèm thao tác).
+    if (_s.lat == null && !_locating) unawaited(_locate());
     final kept = await SyncQueue.keepPhoto(f);
     if (!mounted) return;
     final local = Photo('', kind, localPath: kept, takenAt: takenAt, lat: _s.lat, lng: _s.lng);
@@ -397,10 +414,22 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
   // ── Gửi ─────────────────────────────────────────────────────────────────────
 
   Future<void> _submit({bool later = false}) async {
+    if (_busy || _locating) return;
     final issues = _check(later: later);
     if (issues.isNotEmpty) {
       _showIssues(issues);
       return;
+    }
+    if (_needGps) {
+      // Chưa có vị trí: lấy lại ngay lúc bấm; vẫn không được thì báo Vì sao / Bạn làm gì (máy chủ vẫn bắt buộc vị trí).
+      setState(() => _locating = true);
+      final r = await _locate();
+      if (!mounted) return;
+      setState(() => _locating = false);
+      if (_needGps) {
+        await showNoLocation(context, r.fail ?? LocFail.timeout);
+        return;
+      }
     }
     setState(() {
       _busy = true;
@@ -527,7 +556,13 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
     final tasks = _tasks(local);
     final missing = _checking && _issues.isNotEmpty ? _tasks(_issues) : const <String>[];
     final danger = spec.danger;
-    return Scaffold(
+    return PopScope(
+      canPop: !_guardBack || !_dirty,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        if (await confirmDiscard(context) && context.mounted) Navigator.of(context).pop();
+      },
+      child: Scaffold(
       appBar: AppBar(
         title: BarTitle(screenTitle(spec)),
         actions: const [Padding(padding: EdgeInsets.only(right: 8), child: Center(child: AccountBadge()))],
@@ -564,7 +599,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
       bottomNavigationBar: BottomBar(
         label: spec.name == 'schedule' ? _scheduleButton : (_combo ? 'Đã giao xong, hoàn tất đơn' : _buttonOf(spec)),
         onPressed: _submit,
-        busy: _busy,
+        busy: _busy || _locating,
         danger: danger,
         status: tasks.isEmpty ? null : (tasks.length == 1 ? 'Còn 1 việc: ${tasks.first}' : 'Còn ${tasks.length} việc ở trên'),
         missing: missing.isEmpty ? null : 'Còn thiếu ${missing.length} việc: ${missing.join('; ')}.',
@@ -572,11 +607,28 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
         link: _linkLabel,
         onLink: _linkLabel == null ? null : _openLink,
         secondary: spec.name == 'refuse_handover' ? 'Quay lại nhận hàng' : null,
-        onSecondary: spec.name == 'refuse_handover' ? () => Navigator.of(context).pop() : null,
+        onSecondary: spec.name == 'refuse_handover' ? () => Navigator.of(context).maybePop() : null,
         footnote: spec.name == 'deliver' ? 'Xong, bạn mang liên phiếu giấy về nộp cho kho ${partnerName(d.job)}.' : null,
+        busyLabel: _locating ? 'Đang lấy vị trí…' : null,
       ),
-    );
+    ));
   }
+
+  /// Màn hỏi "Bỏ phần đã nhập?" khi bấm quay lại (1.3.0+22).
+  bool get _guardBack => const ['deliver', 'delivery_failed', 'refuse_handover'].contains(spec.name);
+
+  /// Tài xế đã nhập gì đó ở màn này (chọn, gõ chữ, sửa số, chụp ảnh).
+  bool get _dirty =>
+      !_submitted &&
+      (_s.photos.isNotEmpty ||
+          _s.goodsChoice != null ||
+          _s.receiverName.trim().isNotEmpty ||
+          _s.reason.trim().isNotEmpty ||
+          _reasonChip != null ||
+          _reasonNote.trim().isNotEmpty ||
+          _lineChip.values.any((c) => c != null) ||
+          _lineNote.values.any((n) => n.trim().isNotEmpty) ||
+          _s.lines.entries.any((e) => e.value.qty != (_ref[e.key] ?? e.value.qty)));
 
   /// Lối rẽ (chữ đỏ) trên nút chính: chỉ hiện khi máy chủ cho làm.
   String? get _linkLabel => switch (spec.name) {
@@ -1067,33 +1119,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
     ];
   }
 
-  Widget _thumbs(List<Photo> ps) {
-    if (ps.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Wrap(spacing: 8, runSpacing: 8, children: [
-        for (final p in ps)
-          Stack(children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: p.isLocal
-                  ? Image.file(File(p.localPath!), width: 72, height: 72, fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(width: 72, height: 72, color: AppColors.tintGrey))
-                  : Image.network(absoluteUrl(p.url), width: 72, height: 72, fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(width: 72, height: 72, color: AppColors.tintGrey)),
-            ),
-            Positioned(
-              right: 0,
-              top: 0,
-              child: InkWell(
-                onTap: () => _removePhoto(p),
-                child: const CircleAvatar(radius: 13, backgroundColor: Colors.black54, child: Icon(Icons.close, size: 15, color: Colors.white)),
-              ),
-            ),
-          ]),
-      ]),
-    );
-  }
+  Widget _thumbs(List<Photo> ps) => PhotoThumbs(photos: ps, onRemove: _removePhoto);
 
   List<Widget> _reasonSection(String title) {
     final err = _err(F.reason);
