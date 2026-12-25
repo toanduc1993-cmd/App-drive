@@ -194,7 +194,8 @@ class _HandoverScreenState extends ConsumerState<HandoverScreen> with AutoReload
     final b9 = d.checkpoints.where((c) => c.step == 9 && c.action == 'receive_handover').lastOrNull;
     final handed = b9 != null || const ['handed_over', 'in_transit', 'awaiting_stock_in', 'closed'].contains(j.status);
     final pendingDiff = d.doc('bbcl', step: 9)?.status == 'pending';
-    final pick = DateTime.tryParse(j.pickupTime ?? '')?.toLocal();
+    // Cùng mốc với danh sách và màn nhận việc: giờ tài xế XECA phải có mặt ở bến; thiếu thì lấy giờ xe Sao Nghệ nhận.
+    final pick = DateTime.tryParse(j.hnArriveTime ?? j.pickupTime ?? '')?.toLocal();
     final ps = productsOf(d.lines);
     return Scaffold(
       appBar: AppBar(
