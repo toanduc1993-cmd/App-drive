@@ -224,10 +224,12 @@ void main() {
       expect(r.last, DateTime(2027, 2, 18, 23, 59));
       expect(r.initial, DateTime(2026, 12, 22, 9, 15));
       expect(pickupPickerRange(now).initial, now, reason: 'không có ngày mong muốn: hiện tại, không cộng 5 giờ');
-      expect(pickupPickerRange(now, requestedDate: '2026-12-15').initial, DateTime(2026, 12, 15, 9, 15), reason: 'ngày đã qua vẫn chọn được');
+      expect(pickupPickerRange(now, requestedDate: '2026-12-15').initial, now, reason: 'ngày yêu cầu đã qua: gợi ý hôm nay (1.3.0+21)');
+      expect(pickupPickerRange(now, requestedDate: '2026-12-20').initial, now, reason: 'ngày yêu cầu là hôm nay: giữ');
       final picked = DateTime(2026, 12, 21, 14, 0);
       expect(pickupPickerRange(now, picked: picked, requestedDate: '2026-12-22').initial, picked, reason: 'đã chọn thì giữ');
-      expect(pickupPickerRange(now, requestedDate: '2026-11-01').initial, DateTime(2026, 12, 13, 9, 15), reason: 'kẹp vào khoảng cho chọn');
+      expect(pickupPickerRange(now, requestedDate: '2026-11-01').initial, now, reason: 'ngày yêu cầu đã qua lâu: cũng là hôm nay');
+      expect(r.first, DateTime(2026, 12, 13), reason: 'vẫn chọn tay được ngày đã qua trong 7 ngày');
       expect(pickupPickerRange(now, requestedDate: '2027-06-01').initial, DateTime(2027, 2, 18, 9, 15));
       expect(pickupPickerRange(now, requestedDate: 'sai').initial, now);
     });

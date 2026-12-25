@@ -188,17 +188,30 @@ bool hasDiff(ActionSpec spec, RequestDetail d, ActionFormState s) {
   return s.lines.entries.any((e) => e.value.qty != ref[e.key]);
 }
 
+/// Ngày chọn sẵn ở màn "Hẹn giờ nhận ở bến" (1.3.0+21): ngày yêu cầu của đơn đã qua thì HÔM NAY; từ hôm nay trở đi thì giữ
+/// ngày yêu cầu; không có / sai ngày yêu cầu thì null (chưa chọn).
+DateTime? scheduleInitialDay(String? requestedDate, DateTime now) {
+  if (requestedDate == null || requestedDate.length < 10) return null;
+  final want = DateTime.tryParse(requestedDate.substring(0, 10));
+  if (want == null) return null;
+  final today = DateTime(now.year, now.month, now.day);
+  final day = DateTime(want.year, want.month, want.day);
+  return day.isBefore(today) ? today : day;
+}
+
+/// Giờ đang chọn sớm hơn hiện tại: chỉ để hiện dòng vàng nhắc, KHÔNG chặn (tài xế vẫn chọn được giờ đã qua).
+bool pickupTimePassed(DateTime? picked, DateTime now) => picked != null && picked.isBefore(now);
+
 /// Ô chọn ngày nhận ở bước 4 (20/12/2026): cho chọn từ 7 ngày trước tới 60 ngày sau hôm nay; gợi ý mặc định là giờ đã chọn,
-/// nếu chưa chọn thì ngày mong muốn của đơn (giữ giờ phút hiện tại), không có ngày mong muốn thì hiện tại. Không cộng thêm giờ.
+/// nếu chưa chọn thì ngày mong muốn của đơn (giữ giờ phút hiện tại; ngày đó đã qua thì hôm nay — 1.3.0+21),
+/// không có ngày mong muốn thì hiện tại. Không cộng thêm giờ.
 ({DateTime first, DateTime last, DateTime initial}) pickupPickerRange(DateTime now, {DateTime? picked, String? requestedDate}) {
   final today = DateTime(now.year, now.month, now.day);
   final first = today.subtract(const Duration(days: 7));
   final last = DateTime(today.year, today.month, today.day + 60, 23, 59);
   DateTime initial = picked ?? now;
-  if (picked == null && requestedDate != null && requestedDate.length >= 10) {
-    final want = DateTime.tryParse(requestedDate.substring(0, 10));
-    if (want != null) initial = DateTime(want.year, want.month, want.day, now.hour, now.minute);
-  }
+  final want = picked == null ? scheduleInitialDay(requestedDate, now) : null;
+  if (want != null) initial = DateTime(want.year, want.month, want.day, now.hour, now.minute);
   if (initial.isBefore(first)) initial = DateTime(first.year, first.month, first.day, initial.hour, initial.minute);
   if (initial.isAfter(last)) initial = DateTime(last.year, last.month, last.day, initial.hour, initial.minute);
   return (first: first, last: last, initial: initial);

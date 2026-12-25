@@ -34,9 +34,12 @@ import 'urls.dart';
 /// và dòng "Còn thiếu…" trên nút. Ảnh đang tải hay mất mạng không khoá nút. Xong thì sang màn "Xong".
 /// Trả `true` cho màn gọi khi máy chủ đã ghi nhận (hoặc đơn đã đổi → cần tải lại).
 class ActionFormScreen extends ConsumerStatefulWidget {
-  const ActionFormScreen({super.key, required this.spec, required this.detail, this.initialLines, this.initialIssues = const []});
+  const ActionFormScreen({super.key, required this.spec, required this.detail, this.initialLines, this.initialIssues = const [], this.clock});
   final ActionSpec spec;
   final RequestDetail detail;
+
+  /// Đồng hồ của màn "Hẹn giờ nhận ở bến" (để kiểm thử ngày đã qua / giờ đã qua); null = giờ máy.
+  final DateTime Function()? clock;
 
   /// Số đã đếm ở màn trước (bước 7: "Nhận hàng ở kho" → "Báo thiếu hàng").
   final Map<String, LineEntry>? initialLines;
@@ -359,9 +362,10 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
   static const _times = [TimeOfDay(hour: 7, minute: 0), TimeOfDay(hour: 8, minute: 0), TimeOfDay(hour: 9, minute: 0),
     TimeOfDay(hour: 10, minute: 0), TimeOfDay(hour: 14, minute: 0)];
 
+  DateTime _now() => (widget.clock ?? DateTime.now)();
+
   void _initSchedule() {
-    final want = DateTime.tryParse(d.job.requestedDate ?? '');
-    if (want != null) _day = DateTime(want.year, want.month, want.day);
+    _day = scheduleInitialDay(d.job.requestedDate, _now());
   }
 
   void _applySchedule() {
@@ -370,7 +374,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
   }
 
   Future<void> _otherDay() async {
-    final r = pickupPickerRange(DateTime.now(), picked: _s.pickupTime, requestedDate: d.job.requestedDate);
+    final r = pickupPickerRange(_now(), picked: _s.pickupTime, requestedDate: d.job.requestedDate);
     final date = await showDatePicker(context: context, initialDate: r.initial, firstDate: r.first, lastDate: r.last);
     if (date == null || !mounted) return;
     setState(() => _day = DateTime(date.year, date.month, date.day));
@@ -387,7 +391,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
   String get _scheduleButton {
     final t = _s.pickupTime;
     if (t == null) return 'Chốt lịch';
-    return 'Chốt lịch: ${_hm.format(t)} ${dayWord(t, DateTime.now())}';
+    return 'Chốt lịch: ${_hm.format(t)} ${dayWord(t, _now())}';
   }
 
   // ── Gửi ─────────────────────────────────────────────────────────────────────
@@ -826,6 +830,20 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
     );
   }
 
+  /// Dòng vàng dưới phần giờ khi giờ đang chọn đã qua (1.3.0+21): chỉ nhắc, không chặn nút.
+  Widget _pastTimeNote() => Container(
+        key: const Key('past-time-note'),
+        margin: const EdgeInsets.only(top: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(color: AppColors.tintAmber, borderRadius: BorderRadius.circular(12)),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Padding(padding: EdgeInsets.only(top: 1), child: Icon(Icons.schedule, size: 20, color: Color(0xFF8A5A00))),
+          const SizedBox(width: 8),
+          Expanded(child: Text('Giờ này đã qua. Kiểm tra lại ngày và giờ.',
+              style: AppTheme.manrope(size: 16, weight: FontWeight.w700, color: const Color(0xFF8A5A00)))),
+        ]),
+      );
+
   Widget _errText(String text) => Padding(
         padding: const EdgeInsets.only(top: 8, left: 2),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1099,7 +1117,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
   }
 
   List<Widget> _scheduleSections() {
-    final now = DateTime.now();
+    final now = _now();
     final today = DateTime(now.year, now.month, now.day);
     final tomorrow = today.add(const Duration(days: 1));
     final otherDay = _day != null && _day != today && _day != tomorrow;
@@ -1137,6 +1155,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
             ChoicePill(text: otherTime ? _time!.format(context) : 'Giờ khác', selected: otherTime, error: timeErr != null, onTap: _otherTime),
           ]),
           if (timeErr != null) _errText(timeErr),
+          if (timeErr == null && pickupTimePassed(_s.pickupTime, now)) _pastTimeNote(),
         ]),
       ),
       _step('Chuyến xe khách (nếu đã biết)'),
