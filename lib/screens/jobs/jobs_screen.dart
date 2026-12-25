@@ -94,7 +94,7 @@ class _JobsScreenState extends ConsumerState<JobsScreen> with WidgetsBindingObse
     for (final j in list) {
       // Biên bản chênh lệch: chỉ coi là việc khi chi tiết đã lưu cho thấy đang chờ (máy chủ trả nút này suốt tới khi đóng đơn).
       final diff = j.actions.contains('confirm_diff_report') && (ref.watch(pendingDiffReportProvider(j.id)).valueOrNull ?? false);
-      groups[groupOf(j, pendingDiff: diff)]!.add(j);
+      groups[groupOf(j, pendingDiff: diff, cached: ref.watch(cachedDetailProvider(j.id)).valueOrNull?.job)]!.add(j);
     }
     final finished = {for (final j in [...groups[JobGroup.done]!, ...doneList]) j.id: j}.values.toList();
     final today = finished.where((j) {
@@ -256,8 +256,9 @@ Future<void> _go(BuildContext context, WidgetRef ref, Job job, String action, Fu
   try {
     final d = await ref.read(detailProvider(job.id).future);
     if (!context.mounted) return;
-    // Máy chủ đã đổi nút (đơn vừa chuyển bước): mở chi tiết thay vì gửi sai.
-    final a = d.driverActions.contains(action) ? action : null;
+    // Chọn lại việc theo chi tiết mới nhất: đơn vừa đổi bước, hoặc kho chưa xuất / đang sửa phiếu → mở chi tiết (màn chờ).
+    final now = primaryAction(d.job, pendingDiff: d.doc('bbcl', step: 9)?.status == 'pending');
+    final a = action == 'accept_hn' && d.driverActions.contains(action) ? action : (now == action ? action : null);
     if (a == null || !canOpen(a)) {
       await Navigator.of(context).push(MaterialPageRoute(builder: (_) => JobDetailScreen(requestId: job.id)));
     } else {
@@ -278,11 +279,12 @@ class JobCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final now = DateTime.now();
-    final g = summaryOf(job, cached: ref.watch(cachedDetailProvider(job.id)).valueOrNull);
+    final cached = ref.watch(cachedDetailProvider(job.id)).valueOrNull;
+    final g = summaryOf(job, cached: cached);
     final t = cardTitle(job, g);
     final code = splitCode(job.code);
     final diff = job.actions.contains('confirm_diff_report') && (ref.watch(pendingDiffReportProvider(job.id)).valueOrNull ?? false);
-    final action = primaryAction(job, pendingDiff: diff);
+    final action = primaryAction(job, pendingDiff: diff, cached: cached?.job);
     final done = action == null && myPartDone(job);
     Future<void> changed() async => onChanged?.call();
     Future<void> openDetail() async {
@@ -352,7 +354,7 @@ class JobCard extends ConsumerWidget {
                 Icon(done ? Icons.check : Icons.schedule, color: done ? AppColors.green : const Color(0xFF8A5A00)),
                 const SizedBox(width: 10),
                 Flexible(
-                  child: Text(done ? 'Bạn đã xong phần việc' : waitingChip(job), key: Key('waiting-${job.id}'),
+                  child: Text(done ? 'Bạn đã xong phần việc' : waitingChip(job, cached: cached?.job), key: Key('waiting-${job.id}'),
                       style: AppTheme.manrope(size: 17, weight: FontWeight.w800, color: done ? const Color(0xFF16794A) : const Color(0xFF7A4A00))),
                 ),
               ]),

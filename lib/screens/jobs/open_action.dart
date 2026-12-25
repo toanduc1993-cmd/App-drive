@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/action_spec.dart';
+import '../../models/job_view.dart';
 import '../../models/models.dart';
 import '../../models/server_errors.dart';
 import '../../providers/session_provider.dart';
@@ -16,6 +17,8 @@ import 'step_screens.dart';
 /// Trả true khi đơn đã đổi (màn gọi tải lại).
 Future<bool> openAction(BuildContext context, WidgetRef ref, RequestDetail d, String action) async {
   if (action == 'request_handover') return sendArrived(context, ref, d);
+  // Kho tổng chưa xuất / đang sửa phiếu: không mở màn đếm (chi tiết đơn đang hiện màn chờ).
+  if ((action == 'pick_up' || action == 'report_pickup_diff') && waitingStock(d.job)) return false;
   final Widget screen = switch (action) {
     'accept_hn' => AcceptScreen(detail: d),
     'pick_up' || 'report_pickup_diff' => CountScreen(step: 7, detail: d),

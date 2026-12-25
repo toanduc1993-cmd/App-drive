@@ -306,7 +306,7 @@ class _WaitingCard extends StatelessWidget {
         Row(children: [
           const Icon(Icons.schedule, color: ink, size: 28),
           const SizedBox(width: 10),
-          Text('Chưa tới lượt bạn', style: AppTheme.sora(size: 19, color: ink)),
+          Flexible(child: Text('Chưa tới lượt bạn', style: AppTheme.sora(size: 19, color: ink))),
         ]),
         const SizedBox(height: 8),
         Text.rich(TextSpan(style: AppTheme.manrope(size: 16, color: ink), children: [

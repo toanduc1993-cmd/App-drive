@@ -88,15 +88,19 @@ class Job {
   final String? packsTotal;
   final String? updatedAt;
   final String? receiverTime;
-  /// Đã báo thiếu ở bước 7, đang chờ kho sửa số xuất (chỉ có trong chi tiết đơn).
+  /// Đã báo thiếu ở bước 7, đang chờ kho sửa số xuất (chi tiết đơn; `my_jobs` máy chủ mới gửi `shortage_pending`).
   final bool shortagePending;
+  /// Biết chắc [shortagePending] (máy chủ gửi `shortage_pending` hoặc có `meta`); false = máy chủ cũ, dùng chi tiết đã lưu.
+  final bool shortageKnown;
+  /// Lần kho tổng báo xuất kho (0 = chưa xuất); null = không biết (máy chủ cũ không gửi trong `my_jobs`).
+  final int? shippedReportNo;
 
   const Job({
     required this.id, required this.code, required this.leg, required this.status, required this.statusText,
     required this.pickup, required this.drop, this.requestedDate, this.pickupTime, this.hnArriveTime,
     this.actions = const [], this.myRoles = const [], this.totalWeight, this.hubPartner, this.hubName, this.busTrip,
     this.stationName, this.mainProduct, this.productCount, this.productNames = const [], this.myDoneAt, this.packsTotal,
-    this.updatedAt, this.receiverTime, this.shortagePending = false,
+    this.updatedAt, this.receiverTime, this.shortagePending = false, this.shortageKnown = false, this.shippedReportNo,
   });
 
   factory Job.fromJson(Map j) => Job(
@@ -125,7 +129,9 @@ class Job {
         packsTotal: _str(j['packs_total']),
         updatedAt: _str(j['updated_at']),
         receiverTime: _str(j['receiver_time']),
-        shortagePending: _shortagePending(j),
+        shortagePending: j['shortage_pending'] == true || _shortagePending(j),
+        shortageKnown: j.containsKey('shortage_pending') || j['meta'] is Map,
+        shippedReportNo: j.containsKey('shipped_report_no') ? (_num(j['shipped_report_no'])?.toInt() ?? 0) : null,
       );
 
   static String? _str(dynamic v) => v == null || '$v'.trim().isEmpty ? null : '$v';

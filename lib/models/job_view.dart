@@ -96,14 +96,24 @@ const _primaryOrder = [
   'request_stock_in', 'receive_px', 'ship', 'deliver', 'complete',
 ];
 
+/// Đơn đã nhận việc nhưng kho tổng chưa báo xuất kho, hoặc đang chờ kho sửa phiếu sau khi báo thiếu: máy chủ vẫn trả nút
+/// "Nhận hàng" nhưng bấm sẽ bị từ chối — ứng dụng coi là đang chờ kho. [cached]: chi tiết đã lưu, dùng khi `my_jobs` của máy chủ
+/// cũ không có hai thông tin này. Không biết gì (máy chủ cũ, chưa lưu chi tiết) thì không chặn, để máy chủ quyết.
+bool waitingStock(Job j, {Job? cached}) {
+  if (j.leg != 1 || j.status != 'hn_accepted') return false;
+  final shipped = j.shippedReportNo ?? cached?.shippedReportNo;
+  if (shipped != null && shipped <= 0) return true;
+  return j.shortageKnown ? j.shortagePending : (cached?.shortagePending ?? false);
+}
+
 /// Thao tác chính của đơn với tài xế này; null = chưa tới lượt.
 /// [pendingDiff]: có biên bản chênh lệch tại bến đang chờ (máy chủ trả nút này suốt từ lúc bàn giao tới khi đóng đơn).
-String? primaryAction(Job j, {bool pendingDiff = false}) {
+String? primaryAction(Job j, {bool pendingDiff = false, Job? cached}) {
+  final stock = waitingStock(j, cached: cached);
   for (final a in _primaryOrder) {
     if (!j.actions.contains(a)) continue;
     if (a == 'confirm_diff_report' && !pendingDiff) continue;
-    // Đã báo thiếu, kho chưa sửa phiếu: máy chủ vẫn trả "Nhận hàng" nhưng bấm sẽ bị từ chối.
-    if (a == 'pick_up' && j.shortagePending) continue;
+    if ((a == 'pick_up' || a == 'report_pickup_diff') && stock) continue;
     return a;
   }
   return null;
@@ -135,8 +145,8 @@ bool myPartDone(Job j) {
   return false;
 }
 
-JobGroup groupOf(Job j, {bool pendingDiff = false}) {
-  final a = primaryAction(j, pendingDiff: pendingDiff);
+JobGroup groupOf(Job j, {bool pendingDiff = false, Job? cached}) {
+  final a = primaryAction(j, pendingDiff: pendingDiff, cached: cached);
   if (a == 'accept_hn') return JobGroup.newJob;
   if (a != null) return JobGroup.doNow;
   if (myPartDone(j)) return JobGroup.done;
@@ -144,9 +154,11 @@ JobGroup groupOf(Job j, {bool pendingDiff = false}) {
 }
 
 /// Chữ ngắn trên thẻ khi chưa tới lượt: "Chờ kho tổng xuất hàng".
-String waitingChip(Job j) {
+String waitingChip(Job j, {Job? cached}) {
   final p = partnerName(j);
-  if (j.shortagePending) return 'Chờ kho sửa phiếu';
+  if (j.leg == 1 && j.status == 'hn_accepted' && (j.shortageKnown ? j.shortagePending : (cached?.shortagePending ?? false))) {
+    return 'Chờ kho sửa phiếu';
+  }
   return switch (j.status) {
     'waiting_confirm' => j.leg == 1 ? 'Chờ $p xác nhận đơn' : 'Chờ kho $p xác nhận',
     'confirmed' => j.leg == 1 ? 'Chờ $p hẹn giờ nhận' : 'Chờ kho $p gán chuyến',
@@ -337,6 +349,7 @@ DateTime? doneAt(Job j) => _t(j.myDoneAt) ?? _t(j.updatedAt);
 /// "Đang chờ kho tổng xuất hàng" + nút sẽ hiện khi tới lượt ("Nhận hàng ở kho"); null = phần mình không còn việc.
 ({String who, String? next}) waitingOf(Job j) {
   final chip = waitingChip(j);
+  if (chip == 'Chờ kho sửa phiếu') return (who: 'kho sửa lại phiếu sau khi bạn báo thiếu', next: 'Nhận hàng ở kho');
   final who = chip.startsWith('Chờ ') ? chip.substring(4) : chip[0].toLowerCase() + chip.substring(1);
   final s = j.status;
   String? next;

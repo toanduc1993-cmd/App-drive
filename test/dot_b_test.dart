@@ -23,6 +23,7 @@ import 'package:xeca_driver/models/count_state.dart';
 import 'package:xeca_driver/models/job_view.dart';
 import 'package:xeca_driver/models/server_errors.dart';
 import 'package:xeca_driver/screens/jobs/count_screen.dart';
+import 'package:xeca_driver/screens/jobs/job_detail_screen.dart';
 import 'package:xeca_driver/screens/jobs/step_screens.dart';
 import 'package:xeca_driver/services/count_store.dart';
 import 'package:xeca_driver/widgets/flow_kit.dart';
@@ -79,6 +80,9 @@ http.Response ok(Object data) => http.Response(jsonEncode({'data': data, 'error'
 class FakeServer {
   http.Response Function(List<dynamic> args)? onAct;
   final acts = <List<dynamic>>[];
+  bool uploadOk = false; // false: mất mạng khi tải ảnh
+  Map<String, dynamic>? detail; // chi tiết đơn máy chủ trả (đổi được giữa chừng)
+  int uploads = 0;
 
   Future<http.Response> handle(http.BaseRequest req) async {
     final path = req.url.path;
@@ -92,7 +96,13 @@ class FakeServer {
       acts.add(args);
       return onAct?.call(args) ?? ok({'status': 'ok'});
     }
-    if (path.endsWith('/upload')) throw const SocketException('mất mạng');
+    if (path.endsWith('/kv.request/detail') && detail != null) return ok(detail!);
+    if (path.endsWith('/upload')) {
+      if (!uploadOk) throw const SocketException('mất mạng');
+      uploads++;
+      return http.Response(jsonEncode([{'url': '/attachments/hang-doi-$uploads.jpg'}]), 200,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+    }
     return http.Response('not found', 404);
   }
 }
@@ -421,6 +431,71 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.descendant(of: summary(), matching: find.text('Còn thiếu 2 việc: chụp ảnh hàng; gõ đủ mã 6 số.')), findsOneWidget);
       expect(server.acts, isEmpty);
+      stopTimers();
+    });
+  });
+
+  group('Sửa lỗi A1 — kho tổng chưa báo xuất / đang chờ kho sửa phiếu thì chưa cho đếm', () {
+    Map<String, dynamic> hn({required int shipped, bool shortage = false, int reportNo = 1, bool split = false}) => {
+          ...detailJson(status: 'hn_accepted', actions: const ['pick_up', 'report_pickup_diff']),
+          'request': {
+            'id': 'r1', 'code': 'KV1-THU-1', 'leg': 1, 'status': 'hn_accepted', 'version': 4, 'shipped_report_no': shipped,
+            'meta': shortage ? {'shortage': {'report_no': reportNo}} : {},
+          },
+          if (split)
+            'lines': [
+              {'id': 'l1', 'product_code': 'NRC36', 'product_name': 'Nước rửa chén 3,6kg', 'unit': 'can', 'qty': 19, 'lot': 'L1'},
+              {'id': 'l1b', 'product_code': 'NRC36', 'product_name': 'Nước rửa chén 3,6kg', 'unit': 'can', 'qty': 108, 'lot': 'L2'},
+              {'id': 'l1c', 'product_code': 'NRC36', 'product_name': 'Nước rửa chén 3,6kg', 'unit': 'can', 'qty': 73, 'lot': 'L3'},
+              {'id': 'l2', 'product_code': 'ST900', 'product_name': 'Sữa tắm 900ml', 'unit': 'chai', 'qty': 60, 'lot': '0707B'},
+            ],
+        };
+
+    test('chưa báo xuất, hoặc đang chờ kho sửa phiếu: không có "Nhận hàng ở kho"; máy chủ cũ thì dùng chi tiết đã lưu', () {
+      Job j(Map<String, dynamic> m) => RequestDetail.fromJson(m).job;
+      expect(waitingStock(j(hn(shipped: 0))), isTrue);
+      expect(primaryAction(j(hn(shipped: 0))), isNull);
+      expect(waitingStock(j(hn(shipped: 1, shortage: true))), isTrue, reason: 'báo thiếu chưa được kho sửa phiếu');
+      expect(waitingChip(j(hn(shipped: 1, shortage: true))), 'Chờ kho sửa phiếu');
+      expect(primaryAction(j(hn(shipped: 1))), 'pick_up');
+      // my_jobs của máy chủ cũ không có shipped_report_no / shortage_pending → lấy theo chi tiết đã lưu.
+      final old = Job.fromJson({'id': 'r1', 'code': 'KV1-THU-1', 'leg': 1, 'status': 'hn_accepted', 'actions': ['pick_up']});
+      expect(waitingStock(old), isFalse, reason: 'không có gì để biết → như 1.1.x');
+      expect(waitingStock(old, cached: j(hn(shipped: 0))), isTrue);
+      expect(primaryAction(old, cached: j(hn(shipped: 0))), isNull);
+    });
+
+    testWidgets('mở đơn trước khi kho xuất → màn chờ; kho xuất tách 3 lô → tự chuyển, đếm theo mặt hàng gộp lô', (tester) async {
+      server.detail = hn(shipped: 0);
+      await openScreen(tester, () => const JobDetailScreen(requestId: 'r1'), size: const Size(400, 900));
+      expect(find.byKey(const Key('waiting-card')), findsOneWidget);
+      expect(find.text('Nhận hàng ở kho'), findsNothing, reason: 'chưa báo xuất thì không mở màn đếm');
+
+      server.detail = hn(shipped: 1, split: true);
+      await tester.pump(const Duration(seconds: 21));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('waiting-card')), findsNothing, reason: 'tự chuyển khi kho xuất xong');
+      await tester.tap(find.text('Nhận hàng ở kho'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CountScreen), findsOneWidget);
+      expect(find.text('Đã đếm 0 trên 2 mặt hàng'), findsOneWidget, reason: '3 lô cùng mã hàng là một mặt hàng');
+      expect(find.byKey(const Key('count-ok-NRC36')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('count-ok-NRC36')));
+      await tester.pumpAndSettle();
+      final draft = (await CountStore.load(account, 'r1', 7))!;
+      expect([for (final id in ['l1', 'l1b', 'l1c']) draft.lines[id]!.counted], [19, 108, 73], reason: '"Đủ" là đủ cả 3 lô');
+      stopTimers();
+    });
+
+    testWidgets('báo thiếu xong, kho chưa sửa phiếu: không mở lại màn đếm; kho sửa xong thì mở được', (tester) async {
+      server.detail = hn(shipped: 1, shortage: true);
+      await openScreen(tester, () => const JobDetailScreen(requestId: 'r1'), size: const Size(400, 900));
+      expect(find.byKey(const Key('waiting-card')), findsOneWidget);
+      expect(find.text('Nhận hàng ở kho'), findsNothing);
+      server.detail = hn(shipped: 2, shortage: true); // kho báo xuất lần 2 (đã sửa phiếu) → hết chờ
+      await tester.pump(const Duration(seconds: 21));
+      await tester.pumpAndSettle();
+      expect(find.text('Nhận hàng ở kho'), findsOneWidget);
       stopTimers();
     });
   });
