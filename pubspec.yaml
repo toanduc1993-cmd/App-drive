@@ -1,7 +1,7 @@
 name: xeca_driver
 description: "XECA Tài xế — app tài xế luồng giao nhận XECA Kho vận (BTCOM → Sao Nghệ → VNPOST)."
 publish_to: 'none'
-version: 1.1.2+10
+version: 1.3.0+20
 
 environment:
   sdk: ^3.9.0
