@@ -22,6 +22,7 @@ import '../../widgets/error_view.dart';
 import '../../widgets/flow_kit.dart';
 import 'open_action.dart';
 import 'photo_viewer.dart';
+import 'step_screens.dart';
 import 'urls.dart';
 export 'urls.dart' show absoluteUrl;
 
@@ -140,7 +141,8 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> with RouteAwa
     final g = summaryOf(j, cached: d);
     final t = cardTitle(j, g);
     final prog = progressOf(j);
-    final waiting = action == null && !done;
+    final atStation = action == null && showingHandoverCode(j);
+    final waiting = action == null && !done && !atStation;
     return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
       const OfflineStrip(),
       if (visibleActions(d).isEmpty && AppConfig.instance.multiAccountEnabled) _SwitchHint(requestId: requestId),
@@ -166,7 +168,20 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> with RouteAwa
         ]),
       ),
       const SizedBox(height: 12),
-      if (waiting) ...[
+      if (atStation)
+        FlowCard(
+          key: const Key('at-station'),
+          color: AppColors.tintBlue,
+          child: Row(children: [
+            const Icon(Icons.pin_outlined, color: AppColors.brand, size: 28),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text('Bạn đã báo tới bến. Đọc mã 6 số cho tài xế ${partnerName(j)}; họ gõ xong thì đơn tự chuyển.',
+                  style: AppTheme.sora(size: 17)),
+            ),
+          ]),
+        )
+      else if (waiting) ...[
         _WaitingCard(j: j),
         const SizedBox(height: 12),
         _NextTasks(j: j),
@@ -261,6 +276,13 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> with RouteAwa
 
   Widget? _bottom(RequestDetail d) {
     final a = _action(d);
+    if (a == null && showingHandoverCode(d.job)) {
+      return BottomBar(
+        key: const Key('btn-show-code'),
+        label: 'Xem mã giao hàng',
+        onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => HandoverScreen(requestId: d.job.id, initial: d))),
+      );
+    }
     if (a == null) {
       final phone = d.job.leg == 1 && d.job.iAmXeca ? d.job.pickup.contactPhone : null;
       if ((phone ?? '').isEmpty) return null;

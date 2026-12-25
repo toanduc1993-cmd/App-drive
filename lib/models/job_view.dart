@@ -134,6 +134,9 @@ String cardButton(String action) => switch (action) {
       _ => 'Xem đơn',
     };
 
+/// Tài xế XECA đã báo tới bến, đang chờ tài xế đối tác gõ mã: chi tiết đơn mở lại được màn mã 6 số (không phải "chưa tới lượt").
+bool showingHandoverCode(Job j) => j.leg == 1 && j.iAmXeca && !j.iAmPartner && j.status == 'awaiting_handover';
+
 /// Phần việc của tài xế này đã xong (đơn có thể chưa đóng: tài xế XECA giao ở bến xong là xong phần mình).
 bool myPartDone(Job j) {
   const terminal = ['closed', 'completed', 'archived', 'returned', 'cancelled', 'rejected'];

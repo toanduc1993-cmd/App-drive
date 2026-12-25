@@ -729,6 +729,27 @@ void main() {
     });
   });
 
+  group('Tài xế XECA đã báo tới bến, chờ đối tác gõ mã', () {
+    testWidgets('chi tiết đơn không hiện "Chưa tới lượt bạn"; nút "Xem mã giao hàng" mở lại màn mã 6 số', (tester) async {
+      server.detail = {
+        ...detailJson(status: 'awaiting_handover', actions: const []),
+        'roles': ['drv_hn'],
+        'handover': {'code': '282010'},
+      };
+      await openScreen(tester, () => const JobDetailScreen(requestId: 'r1'), size: const Size(400, 900));
+      expect(find.byKey(const Key('waiting-card')), findsNothing);
+      expect(find.byKey(const Key('at-station')), findsOneWidget);
+      await tester.tap(find.text('Xem mã giao hàng'));
+      await tester.pumpAndSettle();
+      expect(find.byType(HandoverScreen), findsOneWidget);
+      for (final c in '282010'.split('')) {
+        expect(find.text(c), findsWidgets);
+      }
+      stopTimers();
+    });
+
+  });
+
   group('Đợt B — gộp hai thao tác (nhận phiếu + nhận hàng xuất kho; về kho)', () {
     RequestDetail shipOut({String px = 'printed'}) => RequestDetail.fromJson({
           'request': {'id': 'r2', 'code': 'KV2-THU-2', 'leg': 2, 'status': 'assigned', 'version': 3, 'meta': {}},
