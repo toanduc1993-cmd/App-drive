@@ -102,9 +102,9 @@ const actionSpecs = <String, ActionSpec>{
   'request_stock_in': ActionSpec(name: 'request_stock_in', step: 11, title: 'Yêu cầu nhập kho trung chuyển',
       button: 'Gửi yêu cầu nhập kho', reason: Need.optional, geoTarget: 'warehouse',
       hint: 'Gửi khi xe đã về tới kho. Nếu gửi từ xa thì ghi lý do.'),
-  'receive_px': ActionSpec(name: 'receive_px', step: 17, title: 'Nhận phiếu xuất kho 03 liên', button: 'Đã nhận phiếu',
+  'receive_px': ActionSpec(name: 'receive_px', step: 17, title: 'Nhận phiếu xuất kho 3 liên', button: 'Đã nhận phiếu',
       confirmOnly: true, needsDoc: 'px',
-      hint: 'Nhận đủ 03 liên phiếu xuất kho do vận hành kho in, đối chiếu số phiếu trên màn hình.'),
+      hint: 'Nhận đủ 3 liên phiếu xuất kho do vận hành kho in, đối chiếu số phiếu trên màn hình.'),
   'ship': ActionSpec(name: 'ship', step: 17, title: 'Nhận hàng xuất kho', button: 'Xác nhận xuất kho',
       hint: 'Đối chiếu đúng lô, đúng số với phiếu xuất kho. Nếu lệch thì KHÔNG xác nhận — báo nhân viên kho để đổi lô.',
       lineMode: LineMode.exact),
@@ -117,7 +117,7 @@ const actionSpecs = <String, ActionSpec>{
       hint: 'Bưu điện đóng cửa / không có người nhận: chụp ảnh tại chỗ. Đơn giữ "đang giao" để giao lại.',
       reason: Need.required, allowPhotos: true, requiredPhotoKinds: ['other'], gps: Need.required, danger: true),
   'complete': ActionSpec(name: 'complete', step: 19, title: 'Hoàn tất giao', button: 'Hoàn tất',
-      hint: 'Chụp 03 liên phiếu xuất kho đã ký (rõ chữ ký, tên) và ảnh hàng tại điểm giao.',
+      hint: 'Chụp 3 liên phiếu xuất kho đã ký (rõ chữ ký, tên) và ảnh hàng tại điểm giao.',
       allowPhotos: true, requiredPhotoKinds: ['receipt', 'goods']),
 };
 
@@ -241,6 +241,13 @@ String lineName(RequestDetail d, ReqLine l) {
 }
 
 /// Cách gọi số tham chiếu và việc đang làm theo bước: "nhận 198, kho xuất 200".
+/// Rà đợt A (mục D): nhận nhiều hơn phiếu thì nói thêm phải báo ai — ở kho là thủ kho; tại bến không có thủ kho nên báo vận hành.
+String overNote(String action) => switch (action) {
+      'deliver' => '',
+      'receive_handover' => '. Nếu nhận thừa thật thì báo vận hành XECA',
+      _ => '. Nếu nhận thừa thật thì báo thủ kho',
+    };
+
 ({String verb, String refWord}) _lineWords(ActionSpec spec) => switch (spec.name) {
       'receive_handover' => (verb: 'nhận', refWord: 'tài xế XECA giao'),
       'deliver' => (verb: 'giao', refWord: 'kho xuất'),
@@ -290,7 +297,8 @@ List<FormIssue> checkForm(ActionSpec spec, RequestDetail d, ActionFormState s) {
       if (e.qty < 0) {
         add(F.line(l.id), 'Dòng $name: số chưa đúng — gõ lại số thực ${w.verb}');
       } else if (e.qty > r) {
-        add(F.line(l.id), 'Dòng $name: ${w.verb} ${_fmt(e.qty)}, nhiều hơn số ${w.refWord} ${_fmt(r)} — sửa lại, không quá ${_fmt(r)}');
+        add(F.line(l.id),
+            'Dòng $name: ${w.verb} ${_fmt(e.qty)}, nhiều hơn số ${w.refWord} ${_fmt(r)} — sửa lại, không quá ${_fmt(r)}${overNote(spec.name)}');
       } else if (e.qty != r && e.reason.trim().isEmpty && !spec.noDiff) {
         add(F.lineReason(l.id), 'Dòng $name: ${w.verb} ${_fmt(e.qty)}, ${w.refWord} ${_fmt(r)} — chọn lý do thiếu');
       }

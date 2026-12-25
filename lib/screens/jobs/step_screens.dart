@@ -18,6 +18,7 @@ import '../../theme/app_theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/account_badge.dart';
 import '../../widgets/flow_kit.dart';
+import '../../widgets/top_notice.dart';
 import 'action_form_screen.dart';
 import 'done_screen.dart';
 import 'photo_viewer.dart';
@@ -94,6 +95,8 @@ class _AcceptScreenState extends ConsumerState<AcceptScreen> {
       // Mở khoá nút trước khi hiện khung "Vì sao / Bạn làm gì".
       if (mounted) setState(() => _busy = false);
       if (mounted && await handleRunError(context, e) && mounted) Navigator.of(context).pop(true);
+    } on Object {
+      if (mounted) TopNotice.show(kNotSent, color: AppColors.red);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -114,7 +117,7 @@ class _AcceptScreenState extends ConsumerState<AcceptScreen> {
     final t = cardTitle(j, g);
     final arrive = DateTime.tryParse(j.hnArriveTime ?? '')?.toLocal();
     return Scaffold(
-      appBar: AppBar(title: const Text('Việc mới')),
+      appBar: AppBar(title: const BarTitle('Việc mới')),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
         const OfflineStrip(),
         FlowCard(
@@ -195,7 +198,7 @@ class _HandoverScreenState extends ConsumerState<HandoverScreen> with AutoReload
     final ps = productsOf(d.lines);
     return Scaffold(
       appBar: AppBar(
-        title: Text('Giao cho xe $p'),
+        title: BarTitle('Giao cho xe $p'),
         actions: const [Padding(padding: EdgeInsets.only(right: 8), child: Center(child: AccountBadge()))],
       ),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
@@ -301,6 +304,8 @@ class _DiffConfirmScreenState extends ConsumerState<DiffConfirmScreen> {
       // Mở khoá nút trước khi hiện khung "Vì sao / Bạn làm gì".
       if (mounted) setState(() => _busy = false);
       if (mounted && await handleRunError(context, e) && mounted) Navigator.of(context).pop(true);
+    } on Object {
+      if (mounted) TopNotice.show(kNotSent, color: AppColors.red);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -362,7 +367,7 @@ class _DiffConfirmScreenState extends ConsumerState<DiffConfirmScreen> {
     }
     final photos = b9?.photos ?? const <Photo>[];
     return Scaffold(
-      appBar: AppBar(title: const Text('Bên nhận đếm khác số')),
+      appBar: AppBar(title: const BarTitle('Bên nhận đếm khác số')),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
         const OfflineStrip(),
         Text('Tài xế $p đếm tại bến được ít hơn số bạn nhận ở kho. Hai bên đếm lại cùng nhau rồi mới xác nhận.',
@@ -444,6 +449,8 @@ class _TransitScreenState extends ConsumerState<TransitScreen> {
         return;
       }
       if (await handleRunError(context, e) && mounted) Navigator.of(context).pop(true);
+    } on Object {
+      if (mounted) TopNotice.show(kNotSent, color: AppColors.red);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -534,6 +541,8 @@ class _ShipOutScreenState extends ConsumerState<ShipOutScreen> {
       // Mở khoá nút trước khi hiện khung "Vì sao / Bạn làm gì".
       if (mounted) setState(() => _busy = false);
       if (mounted && await handleRunError(context, e) && mounted) Navigator.of(context).pop(true);
+    } on Object {
+      if (mounted) TopNotice.show(kNotSent, color: AppColors.red);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -547,7 +556,7 @@ class _ShipOutScreenState extends ConsumerState<ShipOutScreen> {
     final missing = _missing;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Nhận hàng xuất kho'),
+        title: const BarTitle('Nhận hàng xuất kho'),
         actions: const [Padding(padding: EdgeInsets.only(right: 8), child: Center(child: AccountBadge()))],
       ),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [

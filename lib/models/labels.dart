@@ -49,7 +49,7 @@ const _logLabels = <String, String>{
   'delivery_failed': 'Không giao được',
   'return_to_warehouse': 'Trả hàng về kho',
   'complete': 'Hoàn tất giao',
-  'archive': 'Kho nhận lại 02 liên phiếu',
+  'archive': 'Kho nhận lại 2 liên phiếu',
   'receive_copy3': 'XECA nhận liên 3',
 };
 
@@ -81,7 +81,7 @@ String waitingText(RequestDetail d) {
     'shipped' => 'Đang chờ tài xế $p giao hàng cho bưu điện.',
     'delivered' => 'Đang chờ tài xế $p chụp phiếu đã ký để hoàn tất.',
     'returned' => 'Hàng đã trả về kho — đang chờ kho tổng quyết định.',
-    'completed' => 'Đang chờ vận hành kho $p nhận lại 02 liên phiếu.',
+    'completed' => 'Đang chờ vận hành kho $p nhận lại 2 liên phiếu.',
     'archived' => 'Đơn đã xong.',
     'cancelled' => 'Đơn đã huỷ — không còn việc ở đơn này.',
     _ => 'Đang chờ người khác làm bước tiếp theo.',

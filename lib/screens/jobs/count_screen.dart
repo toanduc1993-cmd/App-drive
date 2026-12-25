@@ -276,6 +276,8 @@ class _CountScreenState extends ConsumerState<CountScreen> {
       } else if (await handleRunError(context, e) && mounted) {
         Navigator.of(context).pop(true);
       }
+    } on Object {
+      if (mounted) TopNotice.show(kNotSent, color: AppColors.red);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -388,7 +390,7 @@ class _CountScreenState extends ConsumerState<CountScreen> {
 
     final refuse = _atBus && d.driverActions.contains('refuse_handover');
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
+      appBar: AppBar(title: BarTitle(title)),
       body: !_loaded
           ? const Center(child: CircularProgressIndicator())
           : ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: body),
@@ -675,7 +677,7 @@ class _ShortageScreenState extends State<ShortageScreen> {
     for (final l in p.lots) {
       final c = _counted[l.id]!;
       if (c > _r(l)) {
-        out['qty'] = 'Số đếm được nhiều hơn số phải nhận ${qtyUnit(_r(l), l.unit)} — sửa lại';
+        out['qty'] = 'Số đếm được nhiều hơn số phải nhận ${qtyUnit(_r(l), l.unit)} — sửa lại${overNote(widget.action)}';
         break;
       }
     }
@@ -733,7 +735,7 @@ class _ShortageScreenState extends State<ShortageScreen> {
     var n = 0;
     String num0() => '${++n}. ';
     return Scaffold(
-      appBar: AppBar(title: const Text('Ghi hàng thiếu')),
+      appBar: AppBar(title: const BarTitle('Ghi hàng thiếu')),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
         FlowCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

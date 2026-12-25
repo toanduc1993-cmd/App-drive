@@ -569,3 +569,12 @@ String qtyUnit(num q, String? unit) {
 /// Số điện thoại hiện có cho nút gọi (đợt B không mở rộng quyền xem số): người nhận tại bến (chỉ tài xế XECA) và người nhận ở
 /// bưu điện. Thiếu số → null → không hiện nút.
 String? stationPhone(RequestDetail d) => d.counterpart?.phone;
+
+/// Rà đợt A (mục D): tiêu đề màn không bị cắt — xuống tối đa 2 dòng, tiêu đề dài thì chữ nhỏ lại (AppBar mặc định cắt "…").
+class BarTitle extends StatelessWidget {
+  const BarTitle(this.text, {super.key});
+  final String text;
+  @override
+  Widget build(BuildContext context) => Text(text, key: const Key('bar-title'), maxLines: 2, softWrap: true,
+      overflow: TextOverflow.visible, style: text.length > 22 ? AppTheme.sora(size: 17, weight: FontWeight.w800) : null);
+}

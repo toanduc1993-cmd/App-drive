@@ -17,6 +17,9 @@ class Blocked {
 
 enum BlockedThen { stay, reload, toList }
 
+/// Rà đợt A (mục D): lỗi không rõ khi gửi (không phải câu máy chủ, không vào được hàng đợi).
+const kNotSent = 'Chưa gửi được. Kiểm tra mạng rồi bấm lại; vẫn không được thì gọi vận hành XECA';
+
 const _keep = 'Những gì bạn vừa nhập và ảnh đã chụp vẫn được giữ, không phải làm lại.';
 
 /// Theo mã lỗi máy chủ (`code` của ApiException) — không phụ thuộc câu chữ.

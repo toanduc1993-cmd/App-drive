@@ -66,7 +66,7 @@ class _JobsScreenState extends ConsumerState<JobsScreen> with WidgetsBindingObse
     final doneList = ref.watch(jobsProvider('done')).valueOrNull ?? const <Job>[];
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Việc của tôi'),
+        title: const BarTitle('Việc của tôi'),
         toolbarHeight: 64,
         actions: [
           Padding(padding: const EdgeInsets.only(right: 4), child: Center(child: AccountBadge(onTap: _account))),
@@ -381,7 +381,7 @@ class HistoryScreen extends ConsumerWidget {
     }
     final hm = DateFormat('HH:mm');
     return Scaffold(
-      appBar: AppBar(title: const Text('Đơn đã xong')),
+      appBar: AppBar(title: const BarTitle('Đơn đã xong')),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
         if (sorted.isEmpty)
           Padding(

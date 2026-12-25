@@ -465,7 +465,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
       if (!mounted) return;
       await _onApiError(e);
     } catch (e) {
-      if (mounted) _showIssues([const FormIssue(null, 'Chưa gửi được — kiểm tra mạng rồi bấm lại nút')], fromServer: true);
+      if (mounted) _showIssues([const FormIssue(null, kNotSent)], fromServer: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -525,7 +525,7 @@ class _ActionFormScreenState extends ConsumerState<ActionFormScreen> {
     final danger = spec.danger;
     return Scaffold(
       appBar: AppBar(
-        title: Text(screenTitle(spec)),
+        title: BarTitle(screenTitle(spec)),
         actions: const [Padding(padding: EdgeInsets.only(right: 8), child: Center(child: AccountBadge()))],
       ),
       body: SingleChildScrollView(

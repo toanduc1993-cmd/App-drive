@@ -116,7 +116,7 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> with RouteAwa
     return Scaffold(
       appBar: AppBar(
         title: code == null
-            ? const Text('Chi tiết đơn')
+            ? const BarTitle('Chi tiết đơn')
             : Text.rich(TextSpan(children: [
                 TextSpan(text: 'Mã đơn ${code.head}', style: AppTheme.manrope(size: 16, color: AppColors.inkSoft)),
                 TextSpan(text: code.tail, style: AppTheme.sora(size: 19)),
@@ -484,7 +484,7 @@ class TokhaiScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final tk = d.doc('tokhai');
     return Scaffold(
-      appBar: AppBar(title: const Text('Tờ khai điện tử')),
+      appBar: AppBar(title: const BarTitle('Tờ khai điện tử')),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
         FlowCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

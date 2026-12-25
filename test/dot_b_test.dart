@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -876,6 +877,48 @@ void main() {
     });
   });
 
+  group('Rà đợt A trên giao diện mới (mục D)', () {
+    testWidgets('tiêu đề màn không bị cắt trên điện thoại hẹp (xuống dòng, không "…")', (tester) async {
+      final screens = <Widget Function()>[
+        () => CountScreen(step: 7, detail: b7()),
+        () => CountScreen(step: 9, detail: detail()),
+        () => ActionFormScreen(spec: actionSpecs['delivery_failed']!, detail: detail(status: 'in_delivery', actions: const ['delivery_failed'])),
+        () => ActionFormScreen(spec: actionSpecs['complete']!, detail: detail(status: 'delivered', actions: const ['complete'])),
+      ];
+      for (final s in screens) {
+        // Phông kiểm thử mỗi chữ là một ô vuông rộng bằng cỡ chữ, khoảng 2 lần phông Sora thật: màn 720 điểm ở đây
+        // tương đương điện thoại 360 điểm thật. Ảnh chụp trên máy ảo (mục E) kiểm lại bằng phông thật.
+        await openScreen(tester, s, size: const Size(720, 900));
+        final title = find.byKey(const Key('bar-title'));
+        expect(title, findsOneWidget);
+        final rp = tester.renderObject<RenderParagraph>(find.descendant(of: title, matching: find.byType(RichText)));
+        expect(rp.didExceedMaxLines, isFalse, reason: tester.widget<Text>(title).data);
+        expect(tester.widget<Text>(title).overflow, isNot(TextOverflow.ellipsis));
+        stopTimers();
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+    });
+
+    test('nhận thừa: ở kho báo thủ kho; tại bến báo vận hành XECA; giao hàng thì không có câu này', () {
+      expect(overNote('pick_up'), '. Nếu nhận thừa thật thì báo thủ kho');
+      expect(overNote('receive_handover'), '. Nếu nhận thừa thật thì báo vận hành XECA');
+      expect(overNote('deliver'), '');
+    });
+
+    test('câu chưa gửi được và không còn số kiểu "02", "03" trong câu cho tài xế', () {
+      expect(kNotSent, 'Chưa gửi được. Kiểm tra mạng rồi bấm lại; vẫn không được thì gọi vận hành XECA');
+      final texts = [
+        for (final s in actionSpecs.values) ...[s.title, s.button, s.hint ?? ''],
+        logLabel('archive'),
+        for (final st in ['completed', 'archived', 'delivered', 'in_transit']) waitingText(detail(status: st, actions: const [])),
+      ];
+      for (final t in texts) {
+        expect(RegExp(r'\b0[0-9]\b').hasMatch(t), isFalse, reason: t);
+      }
+    });
+  });
+
   group('Mục 3 — câu báo lỗi "thiếu gì — làm gì"', () {
     test('dòng hàng gọi bằng tên hàng, ghi rõ số nhận và số kho xuất', () {
       final spec = actionSpecs['report_pickup_diff']!;
@@ -884,7 +927,8 @@ void main() {
       expect(validateForm(spec, d, s), contains('Dòng Nước rửa chén 3,6kg: nhận 198, kho xuất 200 — chọn lý do thiếu'));
       s.lines['l1']!.qty = 201;
       expect(validateForm(spec, d, s),
-          contains('Dòng Nước rửa chén 3,6kg: nhận 201, nhiều hơn số kho xuất 200 — sửa lại, không quá 200'));
+          contains('Dòng Nước rửa chén 3,6kg: nhận 201, nhiều hơn số kho xuất 200 — sửa lại, không quá 200. '
+              'Nếu nhận thừa thật thì báo thủ kho'));
     });
 
     test('không câu nào dùng mã hàng làm chủ ngữ hay từ kỹ thuật', () {

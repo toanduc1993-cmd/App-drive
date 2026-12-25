@@ -31,7 +31,7 @@ const statusTextTpl = <String, String>{
   'picked_up': 'Đang chuyển ra bến', 'awaiting_handover': 'Chờ {p} nhận tại bến', 'handed_over': '{p} đã nhận tại bến',
   'handover_refused': 'Từ chối nhận tại bến', 'in_transit': 'Đang về kho {p}', 'awaiting_stock_in': 'Chờ nhập kho',
   'closed': 'Đã nhập kho {p}', 'assigned': 'Đã gán tài xế giao', 'shipped': 'Đã xuất kho – đang giao',
-  'delivered': 'Đã giao – chờ biên bản', 'returned': 'Trả về kho', 'completed': 'Hoàn tất', 'archived': 'Đã nhận 02 liên',
+  'delivered': 'Đã giao – chờ biên bản', 'returned': 'Trả về kho', 'completed': 'Hoàn tất', 'archived': 'Đã nhận 2 liên',
   'cancelled': 'Đã huỷ',
 };
 

@@ -9,6 +9,8 @@ import '../../providers/session_provider.dart';
 import '../../services/action_runner.dart';
 import '../../services/api_client.dart';
 import '../../services/token_storage.dart';
+import '../../theme/app_theme.dart';
+import '../../widgets/top_notice.dart';
 import 'action_form_screen.dart';
 import 'count_screen.dart';
 import 'step_screens.dart';
@@ -56,5 +58,8 @@ Future<bool> sendArrived(BuildContext context, WidgetRef ref, RequestDetail d) a
       return r ?? false;
     }
     return handleRunError(context, e);
+  } on Object {
+    if (context.mounted) TopNotice.show(kNotSent, color: AppColors.red);
+    return false;
   }
 }
